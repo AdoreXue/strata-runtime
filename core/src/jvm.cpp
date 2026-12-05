@@ -191,6 +191,28 @@ stratum_status jvm_locate(const char* jre_dir, std::string* out_libjre_dir,
     return STRATUM_OK;
 }
 
+/* Native-library mode: the JRE's shared objects live in jniLibs and are mapped
+ * straight out of the APK, while lib/modules, conf/ and the jars stay in the
+ * extracted assets (ADR-0012 §1). Under that layout nothing exists at
+ * <jre>/lib/<arch>/server/libjvm.so, so the only way in is a bare-name dlopen
+ * that the app linker namespace resolves from the APK itself. A missing result
+ * here means neither layout is present, which is a real install error. */
+stratum_status jvm_locate_bare(const char* jre_dir, std::string* out_libjre_dir) {
+    const std::string lib_dir = path_join(jre_dir, "lib");
+    void* probe = ::dlopen("libjvm.so", RTLD_NOW | RTLD_GLOBAL);
+    if (probe == nullptr) {
+        SLOGW("bare dlopen(\"libjvm.so\") failed: %s", ::dlerror());
+        return STRATUM_E_IO;
+    }
+    /* Already mapped: keep it, jvm_boot reuses the handle instead of dlopening
+     * a second time, which would hand HotSpot two copies of its own state. */
+    jvm().jvm_lib = probe;
+    jvm().libjvm_path = "libjvm.so (jniLibs)";
+    *out_libjre_dir = is_directory(lib_dir) ? lib_dir : std::string();
+    SLOGI("libjvm resolved from jniLibs, jre dir %s", jre_dir);
+    return STRATUM_OK;
+}
+
 stratum_status jvm_boot(const stratum_jvm_config* cfg) {
     if (cfg == nullptr || cfg->size < sizeof(stratum_jvm_config)) {
         return STRATUM_E_INVALID_ARG;
@@ -204,6 +226,12 @@ stratum_status jvm_boot(const stratum_jvm_config* cfg) {
     std::string libjre_dir;
     std::string libjvm_path;
     stratum_status status = jvm_locate(cfg->jre_dir, &libjre_dir, &libjvm_path);
+    if (status == STRATUM_E_IO) {
+        status = jvm_locate_bare(cfg->jre_dir, &libjre_dir);
+        if (status == STRATUM_OK) {
+            libjvm_path = jvm().libjvm_path;
+        }
+    }
     if (status != STRATUM_OK) {
         return status;
     }
@@ -213,38 +241,43 @@ stratum_status jvm_boot(const stratum_jvm_config* cfg) {
     state.class_path = cfg->class_path != nullptr ? cfg->class_path : "";
     SLOGI("JRE %s, libjvm %s", state.jre_dir.c_str(), state.libjvm_path.c_str());
 
-    prepend_library_path(path_join(libjre_dir, "jli"));
-    prepend_library_path(libjre_dir);
+    const bool bare_jvm = state.jvm_lib != nullptr;
+    if (!libjre_dir.empty()) {
+        prepend_library_path(path_join(libjre_dir, "jli"));
+        prepend_library_path(libjre_dir);
+    }
 
     /* libjsig has to be resident before HotSpot installs its handlers, otherwise
      * the VM's SIGSEGV/SIGBUS handling fights ART's (ADR-0012). Missing is not
      * fatal: the JRE may simply not ship it. */
-    const std::string jsig = path_join(libjre_dir, "libjsig.so");
-    if (is_regular(jsig)) {
-        state.jli = ::dlopen(jsig.c_str(), RTLD_NOW | RTLD_GLOBAL);
-        if (state.jli == nullptr) {
-            SLOGW("dlopen(%s) failed: %s", jsig.c_str(), ::dlerror());
-        } else {
-            SLOGD("libjsig preloaded");
-        }
+    /* Both helper libraries are optional: an absolute path works for the
+     * extracted layout, a bare name for the jniLibs one. */
+    const std::string jsig = libjre_dir.empty() ? std::string()
+                                                : path_join(libjre_dir, "libjsig.so");
+    const char* jsig_arg = (jsig.empty() || !is_regular(jsig)) ? "libjsig.so" : jsig.c_str();
+    state.jli = ::dlopen(jsig_arg, RTLD_NOW | RTLD_GLOBAL);
+    if (state.jli == nullptr) {
+        SLOGW("libjsig not loadable from %s: %s", libjre_dir.c_str(), ::dlerror());
     } else {
-        SLOGW("libjsig.so not present in %s", libjre_dir.c_str());
+        SLOGD("libjsig preloaded");
     }
 
-    const std::string jli_path = path_join(path_join(libjre_dir, "jli"), "libjli.so");
-    if (is_regular(jli_path)) {
-        void* jli = ::dlopen(jli_path.c_str(), RTLD_NOW | RTLD_GLOBAL);
-        if (jli == nullptr) {
-            SLOGW("dlopen(%s) failed: %s", jli_path.c_str(), ::dlerror());
+    if (!libjre_dir.empty()) {
+        const std::string jli_path = path_join(path_join(libjre_dir, "jli"), "libjli.so");
+        const char* jli_arg = is_regular(jli_path) ? jli_path.c_str() : "libjli.so";
+        if (::dlopen(jli_arg, RTLD_NOW | RTLD_GLOBAL) == nullptr) {
+            SLOGW("libjli not loadable from %s: %s", jli_arg, ::dlerror());
         } else {
             SLOGD("libjli loaded");
         }
     }
 
-    state.jvm_lib = ::dlopen(libjvm_path.c_str(), RTLD_NOW | RTLD_GLOBAL);
-    if (state.jvm_lib == nullptr) {
-        SLOGE("dlopen(%s) failed: %s", libjvm_path.c_str(), ::dlerror());
-        return STRATUM_E_IO;
+    if (!bare_jvm) {
+        state.jvm_lib = ::dlopen(libjvm_path.c_str(), RTLD_NOW | RTLD_GLOBAL);
+        if (state.jvm_lib == nullptr) {
+            SLOGE("dlopen(%s) failed: %s", libjvm_path.c_str(), ::dlerror());
+            return STRATUM_E_IO;
+        }
     }
 
     using CreateJavaVmFn = jint (*)(JavaVM**, void**, void*);
