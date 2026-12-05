@@ -54,7 +54,15 @@ case "$kind" in
       while IFS= read -r rel; do
         base="$(basename "$rel")"
         if [ -e "$out/jniLibs/arm64-v8a/$base" ]; then
-          echo "::error::two JRE libraries share the basename $base" >&2
+          # jniLibs is flat per ABI, so a shared basename is a real collision —
+          # unless both files are byte-identical, which is the normal case for
+          # lib/libjsig.so vs lib/server/libjsig.so. Identical copies are simply
+          # deduplicated; only genuinely different libraries are an error.
+          if cmp -s "$root/$rel" "$out/jniLibs/arm64-v8a/$base"; then
+            echo "note: $rel is identical to jniLibs/arm64-v8a/$base, deduplicated"
+            continue
+          fi
+          echo "::error::two different JRE libraries share the basename $base: $rel" >&2
           exit 1
         fi
         cp "$root/$rel" "$out/jniLibs/arm64-v8a/$base"
