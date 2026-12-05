@@ -145,7 +145,7 @@ typedef struct stratum_jvm_config {
 
 typedef struct stratum_jvm_info {
     uint32_t size;
-    int32_t jni_version; /* 0x00010008 == JNI 1.8 */
+    int32_t jni_version; /* 0x00010006 == JNI 1.6 (Android <jni.h> max) */
     char java_version[64];
     char java_home[512];
     char libjvm_path[512];

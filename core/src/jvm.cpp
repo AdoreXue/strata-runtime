@@ -301,7 +301,9 @@ stratum_status jvm_boot(const stratum_jvm_config* cfg) {
     }
 
     JavaVMInitArgs args{};
-    args.version = JNI_VERSION_1_8;
+    /* Android's <jni.h> stops at JNI_VERSION_1_6; HotSpot accepts it and
+     * still reports a 1.8-capable VM. */
+    args.version = JNI_VERSION_1_6;
     args.nOptions = static_cast<jint>(options.size());
     args.options = options.empty() ? nullptr : options.data();
     /* Options we add are ours; ones the host adds are its problem, so a bad
@@ -319,7 +321,7 @@ stratum_status jvm_boot(const stratum_jvm_config* cfg) {
     }
     state.vm = vm;
     state.booted = true;
-    state.jni_version = JNI_VERSION_1_8;
+    state.jni_version = JNI_VERSION_1_6;
 
     bool attached = false;
     if (env == nullptr) {
