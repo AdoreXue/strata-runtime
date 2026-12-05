@@ -77,6 +77,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         });
         panel.addView(presentButton);
 
+        Button jvmButton = new Button(this);
+        jvmButton.setText("boot embedded jvm");
+        jvmButton.setOnClickListener(v -> bootJvm());
+        panel.addView(jvmButton);
+
         root.addView(panel, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP));
@@ -105,6 +110,24 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         int rc = NativeBridge.nativeAttachPlugin();
         Log.i(TAG, "loadPlugin -> " + pluginHandle + " attach -> " + rc);
         status.setText("plugin handle=" + pluginHandle + "\nattach rc=" + rc + "\n" + desc);
+    }
+
+    /**
+     * Boots HotSpot from files/jre. The JRE is unpacked by the extractor (M2.1);
+     * this button exists so the boot path can be exercised before the extractor
+     * lands: push a JRE into files/jre and a class into files/classes.
+     */
+    private void bootJvm() {
+        if (!runtimeReady) {
+            status.setText("runtime not initialized");
+            return;
+        }
+        String jreDir = new java.io.File(getFilesDir(), "jre").getAbsolutePath();
+        String classPath = new java.io.File(getFilesDir(), "classes").getAbsolutePath();
+        int processors = Runtime.getRuntime().availableProcessors();
+        int rc = NativeBridge.nativeBootJvm(jreDir, classPath, 1024, 256, processors);
+        Log.i(TAG, "bootJvm -> " + rc + " | " + NativeBridge.nativeJvmInfo());
+        status.setText("bootJvm rc=" + rc + "\n" + NativeBridge.nativeJvmInfo());
     }
 
     @Override

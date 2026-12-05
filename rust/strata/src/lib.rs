@@ -371,6 +371,91 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeDetachPlugin(
     }
 }
 
+#[no_mangle]
+pub extern "system" fn Java_top_next_strata_NativeBridge_nativeBootJvm(
+    env: JniEnv,
+    _class: JObject,
+    jre_dir: JObject,
+    class_path: JObject,
+    max_heap_mb: i32,
+    initial_heap_mb: i32,
+    active_processors: i32,
+) -> i32 {
+    unsafe {
+        let jre_dir = to_cstring(&read_jstring(env, jre_dir));
+        let class_path = to_cstring(&read_jstring(env, class_path));
+        let cfg = JvmConfig {
+            size: core::mem::size_of::<JvmConfig>() as u32,
+            jre_dir: jre_dir.as_ptr(),
+            class_path: class_path.as_ptr(),
+            vm_args: core::ptr::null(),
+            vm_arg_count: 0,
+            max_heap_mb,
+            initial_heap_mb,
+            active_processors,
+        };
+        let status = stratum_jvm_boot(&cfg);
+        if status != OK {
+            log_error(&format!("stratum_jvm_boot failed: {}", status_name(status)));
+        }
+        status
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_top_next_strata_NativeBridge_nativeRunMain(
+    env: JniEnv,
+    _class: JObject,
+    main_class: JObject,
+) -> i32 {
+    unsafe {
+        let main_class = to_cstring(&read_jstring(env, main_class));
+        let status = stratum_jvm_run_main(main_class.as_ptr());
+        if status != OK {
+            log_error(&format!(
+                "stratum_jvm_run_main failed: {}",
+                status_name(status)
+            ));
+        }
+        status
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_top_next_strata_NativeBridge_nativeJvmInfo(
+    env: JniEnv,
+    _class: JObject,
+) -> JObject {
+    unsafe {
+        let mut info = JvmInfo {
+            size: core::mem::size_of::<JvmInfo>() as u32,
+            jni_version: 0,
+            java_version: [0 as c_char; 64],
+            java_home: [0 as c_char; 512],
+            libjvm_path: [0 as c_char; 512],
+        };
+        let status = stratum_jvm_info(&mut info);
+        if status != OK {
+            return return_string(env, &format!("jvm: {}", status_name(status)));
+        }
+        let text = format!(
+            "java.version={} java.home={} libjvm={}",
+            cstr_array(&info.java_version),
+            cstr_array(&info.java_home),
+            cstr_array(&info.libjvm_path)
+        );
+        return_string(env, &text)
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_top_next_strata_NativeBridge_nativeShutdownJvm(
+    _env: JniEnv,
+    _class: JObject,
+) -> i32 {
+    unsafe { stratum_jvm_shutdown() }
+}
+
 extern "C" {
     // libandroid.so exports these directly.
     fn ANativeWindow_release(window: *mut c_void);

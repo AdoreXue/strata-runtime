@@ -19,6 +19,7 @@ fn main() {
         "frame_loop.cpp",
         "abi.cpp",
         "jni_bridge.cpp",
+        "jvm.cpp",
     ];
 
     let mut build = cc::Build::new();

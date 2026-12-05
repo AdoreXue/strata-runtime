@@ -126,6 +126,39 @@ stratum_status stratum_plugin_destroy(stratum_handle plugin);
  * negotiated capabilities). Returns E_INVALID_ARG when the buffer is too small. */
 stratum_status stratum_plugin_describe(stratum_handle plugin, char* out, uint32_t out_size);
 
+
+/* ---- Embedded JVM (ADR-0012) ---------------------------------------------- */
+
+/* The JRE ships inside the APK and the host extracts it to a writable
+ * directory; the core dlopens libjli/libjvm from there and creates one VM per
+ * process. Requires a bionic build (see docs/jre-bootstrap.md). */
+typedef struct stratum_jvm_config {
+    uint32_t size;             /* sizeof(stratum_jvm_config) */
+    const char* jre_dir;       /* absolute path of the extracted JRE root */
+    const char* class_path;    /* -Djava.class.path; may be NULL or "" */
+    char* const* vm_args;      /* extra -X/-D options, may be NULL */
+    uint32_t vm_arg_count;
+    int32_t max_heap_mb;       /* <= 0: JVM default */
+    int32_t initial_heap_mb;   /* <= 0: JVM default */
+    int32_t active_processors; /* <= 0: JVM default */
+} stratum_jvm_config;
+
+typedef struct stratum_jvm_info {
+    uint32_t size;
+    int32_t jni_version; /* 0x00010008 == JNI 1.8 */
+    char java_version[64];
+    char java_home[512];
+    char libjvm_path[512];
+} stratum_jvm_info;
+
+stratum_status stratum_jvm_boot(const stratum_jvm_config* cfg);
+/* Runs <main_class>.main(String[]) and blocks until it returns. The class path
+ * is the one passed to stratum_jvm_boot. */
+stratum_status stratum_jvm_run_main(const char* main_class);
+stratum_status stratum_jvm_info(stratum_jvm_info* out_info);
+/* Destroys the VM. The JRE libraries stay mapped: HotSpot cannot be dlclosed. */
+stratum_status stratum_jvm_shutdown(void);
+
 #ifdef __cplusplus
 }
 #endif

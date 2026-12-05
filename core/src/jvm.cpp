@@ -1,0 +1,453 @@
+#include "jvm.h"
+
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include <dirent.h>
+#include <dlfcn.h>
+#include <sys/stat.h>
+
+#include <jni.h>
+
+#include "internal.h"
+
+/* The C ABI definitions below sit at namespace scope, so the internals they use
+ * are imported here (same layout as runtime.cpp). */
+using namespace stratum;
+
+namespace stratum {
+namespace {
+
+JvmState g_jvm;
+/* JavaVMOption::optionString points at these strings and HotSpot keeps the
+ * pointers for the life of the VM, so they must outlive jvm_boot(). */
+std::vector<std::string> g_option_storage;
+
+bool is_directory(const std::string& path) {
+    struct stat st {};
+    return ::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+bool is_regular(const std::string& path) {
+    struct stat st {};
+    return ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+std::string path_join(const std::string& a, const std::string& b) { return a + "/" + b; }
+
+/* HotSpot resolves its own DT_NEEDED entries through the dynamic linker, and the
+ * JRE libraries are not in the APK's library path once extracted. Prepending the
+ * JRE directories is what Pojav does too; it must happen before libjvm is
+ * loaded. */
+void prepend_library_path(const std::string& dir) {
+    const char* existing = ::getenv("LD_LIBRARY_PATH");
+    std::string value = dir;
+    if (existing != nullptr && *existing != '\0') {
+        value += ':';
+        value += existing;
+    }
+    if (::setenv("LD_LIBRARY_PATH", value.c_str(), 1) != 0) {
+        SLOGW("setenv(LD_LIBRARY_PATH) failed; JRE libraries may not resolve");
+    }
+    SLOGD("LD_LIBRARY_PATH=%s", value.c_str());
+}
+
+std::string read_property(JNIEnv* env, const char* name) {
+    std::string result;
+    jclass system_class = env->FindClass("java/lang/System");
+    if (system_class == nullptr) {
+        env->ExceptionClear();
+        return result;
+    }
+    jmethodID get_property = env->GetStaticMethodID(
+        system_class, "getProperty", "(Ljava/lang/String;)Ljava/lang/String;");
+    if (get_property == nullptr) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(system_class);
+        return result;
+    }
+    jstring key = env->NewStringUTF(name);
+    jobject value = env->CallStaticObjectMethod(system_class, get_property, key);
+    if (env->ExceptionCheck()) {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+    } else if (value != nullptr) {
+        const char* chars = env->GetStringUTFChars(static_cast<jstring>(value), nullptr);
+        if (chars != nullptr) {
+            result = chars;
+            env->ReleaseStringUTFChars(static_cast<jstring>(value), chars);
+        }
+        env->DeleteLocalRef(value);
+    }
+    env->DeleteLocalRef(key);
+    env->DeleteLocalRef(system_class);
+    return result;
+}
+
+JNIEnv* current_env(JavaVM* vm, bool* did_attach) {
+    *did_attach = false;
+    JNIEnv* env = nullptr;
+    jint rc = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+    if (rc == JNI_OK) {
+        return env;
+    }
+    if (rc != JNI_EDETACHED) {
+        SLOGE("JavaVM::GetEnv failed: %d", static_cast<int>(rc));
+        return nullptr;
+    }
+    if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+        SLOGE("AttachCurrentThread failed");
+        return nullptr;
+    }
+    *did_attach = true;
+    return env;
+}
+
+void copy_into(char* dst, size_t cap, const std::string& value) {
+    if (cap == 0) {
+        return;
+    }
+    size_t n = value.size();
+    if (n >= cap) {
+        n = cap - 1;
+    }
+    std::memcpy(dst, value.data(), n);
+    dst[n] = '\0';
+}
+
+}  // namespace
+
+JvmState& jvm() { return g_jvm; }
+
+stratum_status jvm_locate(const char* jre_dir, std::string* out_libjre_dir,
+                          std::string* out_libjvm) {
+    if (jre_dir == nullptr || *jre_dir == '\0' || out_libjre_dir == nullptr ||
+        out_libjvm == nullptr) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    const std::string root(jre_dir);
+    if (root[0] != '/') {
+        SLOGE("jre_dir must be absolute: %s", jre_dir);
+        return STRATUM_E_INVALID_ARG;
+    }
+    const std::string lib_dir = path_join(root, "lib");
+    if (!is_directory(lib_dir)) {
+        SLOGE("JRE layout invalid: %s/lib is missing", root.c_str());
+        return STRATUM_E_IO;
+    }
+
+    static const char* kVariants[2] = {"server", "client"};
+
+    /* Layout A: <jre>/lib/server/libjvm.so (no arch directory). */
+    for (const char* variant : kVariants) {
+        const std::string candidate = path_join(path_join(lib_dir, variant), "libjvm.so");
+        if (is_regular(candidate)) {
+            *out_libjre_dir = lib_dir;
+            *out_libjvm = candidate;
+            return STRATUM_OK;
+        }
+    }
+
+    /* Layout B: <jre>/lib/<arch>/server/libjvm.so; <arch> is probed, never
+     * hardcoded (ADR-0012). */
+    DIR* dir = ::opendir(lib_dir.c_str());
+    if (dir == nullptr) {
+        SLOGE("cannot open %s", lib_dir.c_str());
+        return STRATUM_E_IO;
+    }
+    std::string arch_found;
+    std::string jvm_found;
+    while (dirent* entry = ::readdir(dir)) {
+        if (entry->d_name[0] == '.') {
+            continue;
+        }
+        const std::string arch_dir = path_join(lib_dir, entry->d_name);
+        if (!is_directory(arch_dir)) {
+            continue;
+        }
+        for (const char* variant : kVariants) {
+            const std::string candidate = path_join(path_join(arch_dir, variant), "libjvm.so");
+            if (is_regular(candidate)) {
+                arch_found = arch_dir;
+                jvm_found = candidate;
+                break;
+            }
+        }
+        if (!jvm_found.empty()) {
+            break;
+        }
+    }
+    ::closedir(dir);
+
+    if (jvm_found.empty()) {
+        SLOGE("no libjvm.so under %s/{server,client} or %s/<arch>/{server,client}",
+              lib_dir.c_str(), lib_dir.c_str());
+        return STRATUM_E_IO;
+    }
+    *out_libjre_dir = arch_found;
+    *out_libjvm = jvm_found;
+    return STRATUM_OK;
+}
+
+stratum_status jvm_boot(const stratum_jvm_config* cfg) {
+    if (cfg == nullptr || cfg->size < sizeof(stratum_jvm_config)) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    JvmState& state = jvm();
+    if (state.booted) {
+        SLOGW("JVM already booted, ignoring");
+        return STRATUM_E_ALREADY_INITIALIZED;
+    }
+
+    std::string libjre_dir;
+    std::string libjvm_path;
+    stratum_status status = jvm_locate(cfg->jre_dir, &libjre_dir, &libjvm_path);
+    if (status != STRATUM_OK) {
+        return status;
+    }
+    state.jre_dir = cfg->jre_dir;
+    state.libjre_dir = libjre_dir;
+    state.libjvm_path = libjvm_path;
+    state.class_path = cfg->class_path != nullptr ? cfg->class_path : "";
+    SLOGI("JRE %s, libjvm %s", state.jre_dir.c_str(), state.libjvm_path.c_str());
+
+    prepend_library_path(path_join(libjre_dir, "jli"));
+    prepend_library_path(libjre_dir);
+
+    /* libjsig has to be resident before HotSpot installs its handlers, otherwise
+     * the VM's SIGSEGV/SIGBUS handling fights ART's (ADR-0012). Missing is not
+     * fatal: the JRE may simply not ship it. */
+    const std::string jsig = path_join(libjre_dir, "libjsig.so");
+    if (is_regular(jsig)) {
+        state.jli = ::dlopen(jsig.c_str(), RTLD_NOW | RTLD_GLOBAL);
+        if (state.jli == nullptr) {
+            SLOGW("dlopen(%s) failed: %s", jsig.c_str(), ::dlerror());
+        } else {
+            SLOGD("libjsig preloaded");
+        }
+    } else {
+        SLOGW("libjsig.so not present in %s", libjre_dir.c_str());
+    }
+
+    const std::string jli_path = path_join(path_join(libjre_dir, "jli"), "libjli.so");
+    if (is_regular(jli_path)) {
+        void* jli = ::dlopen(jli_path.c_str(), RTLD_NOW | RTLD_GLOBAL);
+        if (jli == nullptr) {
+            SLOGW("dlopen(%s) failed: %s", jli_path.c_str(), ::dlerror());
+        } else {
+            SLOGD("libjli loaded");
+        }
+    }
+
+    state.jvm_lib = ::dlopen(libjvm_path.c_str(), RTLD_NOW | RTLD_GLOBAL);
+    if (state.jvm_lib == nullptr) {
+        SLOGE("dlopen(%s) failed: %s", libjvm_path.c_str(), ::dlerror());
+        return STRATUM_E_IO;
+    }
+
+    using CreateJavaVmFn = jint (*)(JavaVM**, void**, void*);
+    auto create_vm = reinterpret_cast<CreateJavaVmFn>(
+        ::dlsym(state.jvm_lib, "JNI_CreateJavaVM"));
+    if (create_vm == nullptr) {
+        SLOGE("libjvm.so does not export JNI_CreateJavaVM");
+        return STRATUM_E_PLATFORM;
+    }
+
+    g_option_storage.clear();
+    const RuntimeState& runtime = rt();
+    auto add_option = [](const std::string& option) {
+        g_option_storage.push_back(option);
+        SLOGD("jvm option: %s", g_option_storage.back().c_str());
+    };
+
+    add_option("-Djava.home=" + state.jre_dir);
+    if (!state.class_path.empty()) {
+        add_option("-Djava.class.path=" + state.class_path);
+    }
+    if (!runtime.cache_dir.empty()) {
+        add_option("-Djava.io.tmpdir=" + runtime.cache_dir);
+    }
+    if (!runtime.files_dir.empty()) {
+        add_option("-Duser.home=" + runtime.files_dir);
+    }
+    add_option("-Dos.name=Linux");
+    add_option("-Dos.version=Android-" + std::to_string(runtime.api_level));
+    add_option("-Djava.awt.headless=true");
+    /* jspawnhelper cannot be exec'd from an app data directory, so ProcessImpl
+     * must use fork (docs/jre-bootstrap.md). */
+    add_option("-Djdk.lang.Process.launchMechanism=FORK");
+    add_option("-XX:-UsePerfData");
+    if (cfg->max_heap_mb > 0) {
+        add_option("-Xmx" + std::to_string(cfg->max_heap_mb) + "m");
+    }
+    if (cfg->initial_heap_mb > 0) {
+        add_option("-Xms" + std::to_string(cfg->initial_heap_mb) + "m");
+    }
+    if (cfg->active_processors > 0) {
+        add_option("-XX:ActiveProcessorCount=" + std::to_string(cfg->active_processors));
+    }
+    for (uint32_t i = 0; i < cfg->vm_arg_count; ++i) {
+        if (cfg->vm_args != nullptr && cfg->vm_args[i] != nullptr) {
+            add_option(cfg->vm_args[i]);
+        }
+    }
+
+    std::vector<JavaVMOption> options(g_option_storage.size());
+    for (size_t i = 0; i < g_option_storage.size(); ++i) {
+        options[i].optionString = const_cast<char*>(g_option_storage[i].c_str());
+        options[i].extraInfo = nullptr;
+    }
+
+    JavaVMInitArgs args{};
+    args.version = JNI_VERSION_1_8;
+    args.nOptions = static_cast<jint>(options.size());
+    args.options = options.empty() ? nullptr : options.data();
+    /* Options we add are ours; ones the host adds are its problem, so a bad
+     * option must fail loudly instead of being silently dropped. */
+    args.ignoreUnrecognized = JNI_FALSE;
+
+    JavaVM* vm = nullptr;
+    JNIEnv* env = nullptr;
+    SLOGI("JNI_CreateJavaVM: %zu options", options.size());
+    jint rc = create_vm(&vm, reinterpret_cast<void**>(&env), &args);
+    if (rc != JNI_OK || vm == nullptr) {
+        SLOGE("JNI_CreateJavaVM failed: %d", static_cast<int>(rc));
+        state.jvm_lib = nullptr;
+        return STRATUM_E_PLATFORM;
+    }
+    state.vm = vm;
+    state.booted = true;
+    state.jni_version = JNI_VERSION_1_8;
+
+    bool attached = false;
+    if (env == nullptr) {
+        env = current_env(vm, &attached);
+    }
+    if (env != nullptr) {
+        state.java_version = read_property(env, "java.version");
+        state.java_home = read_property(env, "java.home");
+        if (attached) {
+            vm->DetachCurrentThread();
+        }
+    }
+    SLOGI("JVM up: java.version=%s java.home=%s", state.java_version.c_str(),
+          state.java_home.c_str());
+    return STRATUM_OK;
+}
+
+stratum_status jvm_run_main(const char* main_class) {
+    JvmState& state = jvm();
+    if (!state.booted || state.vm == nullptr) {
+        return STRATUM_E_NOT_INITIALIZED;
+    }
+    if (main_class == nullptr || *main_class == '\0') {
+        return STRATUM_E_INVALID_ARG;
+    }
+
+    std::string class_name(main_class);
+    for (char& c : class_name) {
+        if (c == '.') {
+            c = '/';
+        }
+    }
+
+    bool attached = false;
+    JNIEnv* env = current_env(static_cast<JavaVM*>(state.vm), &attached);
+    if (env == nullptr) {
+        return STRATUM_E_PLATFORM;
+    }
+
+    stratum_status result = STRATUM_OK;
+    jclass cls = env->FindClass(class_name.c_str());
+    if (cls == nullptr) {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+        SLOGE("class not found: %s", class_name.c_str());
+        result = STRATUM_E_PLATFORM;
+    } else {
+        jmethodID main_method =
+            env->GetStaticMethodID(cls, "main", "([Ljava/lang/String;)V");
+        if (main_method == nullptr) {
+            env->ExceptionClear();
+            SLOGE("%s has no static main(String[])", class_name.c_str());
+            result = STRATUM_E_PLATFORM;
+        } else {
+            jclass string_class = env->FindClass("java/lang/String");
+            jobjectArray argv = env->NewObjectArray(0, string_class, nullptr);
+            SLOGI("invoking %s.main(String[0])", class_name.c_str());
+            env->CallStaticVoidMethod(cls, main_method, argv);
+            if (env->ExceptionCheck()) {
+                SLOGE("main threw");
+                env->ExceptionDescribe();
+                env->ExceptionClear();
+                result = STRATUM_E_PLATFORM;
+            } else {
+                SLOGI("main returned normally");
+            }
+            env->DeleteLocalRef(argv);
+            env->DeleteLocalRef(string_class);
+        }
+        env->DeleteLocalRef(cls);
+    }
+
+    if (attached) {
+        static_cast<JavaVM*>(state.vm)->DetachCurrentThread();
+    }
+    return result;
+}
+
+stratum_status jvm_fill_info(stratum_jvm_info* out) {
+    if (out == nullptr) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    if (out->size < sizeof(stratum_jvm_info)) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    JvmState& state = jvm();
+    if (!state.booted) {
+        return STRATUM_E_NOT_INITIALIZED;
+    }
+    out->jni_version = state.jni_version;
+    copy_into(out->java_version, sizeof(out->java_version), state.java_version);
+    copy_into(out->java_home, sizeof(out->java_home), state.java_home);
+    copy_into(out->libjvm_path, sizeof(out->libjvm_path), state.libjvm_path);
+    return STRATUM_OK;
+}
+
+stratum_status jvm_shutdown() {
+    JvmState& state = jvm();
+    if (!state.booted || state.vm == nullptr) {
+        return STRATUM_OK;
+    }
+    JavaVM* vm = static_cast<JavaVM*>(state.vm);
+    jint rc = vm->DestroyJavaVM();
+    if (rc != JNI_OK) {
+        SLOGW("DestroyJavaVM returned %d", static_cast<int>(rc));
+    }
+    state.booted = false;
+    state.vm = nullptr;
+    /* libjvm/libjli stay mapped: unloading HotSpot after shutdown is not a
+     * supported sequence and crashes in practice. */
+    SLOGI("JVM destroyed");
+    return STRATUM_OK;
+}
+
+}  // namespace stratum
+
+extern "C" {
+
+stratum_status stratum_jvm_boot(const stratum_jvm_config* cfg) { return stratum::jvm_boot(cfg); }
+
+stratum_status stratum_jvm_run_main(const char* main_class) {
+    return stratum::jvm_run_main(main_class);
+}
+
+stratum_status stratum_jvm_info(stratum_jvm_info* out_info) {
+    return stratum::jvm_fill_info(out_info);
+}
+
+stratum_status stratum_jvm_shutdown(void) { return stratum::jvm_shutdown(); }
+
+}  // extern "C"

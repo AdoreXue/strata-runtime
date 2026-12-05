@@ -49,6 +49,27 @@ pub struct FrameStats {
     pub max_ms: f64,
 }
 
+#[repr(C)]
+pub struct JvmConfig {
+    pub size: u32,
+    pub jre_dir: *const c_char,
+    pub class_path: *const c_char,
+    pub vm_args: *const *const c_char,
+    pub vm_arg_count: u32,
+    pub max_heap_mb: i32,
+    pub initial_heap_mb: i32,
+    pub active_processors: i32,
+}
+
+#[repr(C)]
+pub struct JvmInfo {
+    pub size: u32,
+    pub jni_version: i32,
+    pub java_version: [c_char; 64],
+    pub java_home: [c_char; 512],
+    pub libjvm_path: [c_char; 512],
+}
+
 extern "C" {
     // C++ core
     pub fn stratum_runtime_init(cfg: *const RuntimeConfig) -> i32;
@@ -71,6 +92,12 @@ extern "C" {
     pub fn stratum_plugin_detach(presenter: u64) -> i32;
     pub fn stratum_plugin_destroy(plugin: u64) -> i32;
     pub fn stratum_plugin_describe(plugin: u64, out: *mut c_char, out_size: u32) -> i32;
+
+    // Embedded JVM (ADR-0012)
+    pub fn stratum_jvm_boot(cfg: *const JvmConfig) -> i32;
+    pub fn stratum_jvm_run_main(main_class: *const c_char) -> i32;
+    pub fn stratum_jvm_info(out_info: *mut JvmInfo) -> i32;
+    pub fn stratum_jvm_shutdown() -> i32;
 
     // JNI bridge: JNI entry points live in the JNIEnv function table, which is not
     // linkable from Rust, so the C++ core exposes them as flat C functions.

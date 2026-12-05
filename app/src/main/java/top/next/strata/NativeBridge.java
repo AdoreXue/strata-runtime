@@ -43,4 +43,19 @@ public final class NativeBridge {
     public static native String nativeDescribePlugin();
 
     public static native void nativeDetachPlugin();
+
+    // --- Embedded JVM (ADR-0012) -------------------------------------------
+    // Called once per launch, never per frame.
+
+    /** Boots HotSpot from {@code jreDir}; returns 0 on success. */
+    public static native int nativeBootJvm(
+            String jreDir, String classPath, int maxHeapMb, int initialHeapMb, int activeProcessors);
+
+    /** Runs {@code mainClass.main(new String[0])} on the calling thread. */
+    public static native int nativeRunMain(String mainClass);
+
+    /** "java.version=.. java.home=.. libjvm=..", or "jvm: E_...". */
+    public static native String nativeJvmInfo();
+
+    public static native int nativeShutdownJvm();
 }
