@@ -337,7 +337,9 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeDescribePlugin(
         if plugin == 0 {
             return return_string(env, "(no plugin)");
         }
-        let mut buffer = [0i8; 256];
+        // c_char is signed on x86_64 and unsigned on aarch64; spell it out so the
+        // host build and the Android build agree.
+        let mut buffer = [0 as c_char; 256];
         let status = stratum_plugin_describe(plugin, buffer.as_mut_ptr(), buffer.len() as u32);
         if status != OK {
             return return_string(env, &format!("error: {}", status_name(status)));
