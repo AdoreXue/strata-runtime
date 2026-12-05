@@ -133,13 +133,29 @@ bool collect(const ELF_DYN* dyn, bool relocated, std::vector<std::string>* out) 
 }
 
 struct LocateCtx {
-    uintptr_t target_base = 0;
+    uintptr_t address = 0;
     const ELF_DYN* dyn = nullptr;
 };
 
+/* Bionic has no dladdr(), so the module owning `address` is found by testing
+ * the address against each module's PT_LOAD ranges instead. The same code path
+ * then works on glibc (host tests) and on Android, which is why the tests can
+ * cover the audit that actually ships. */
 int locate_cb(struct dl_phdr_info* info, size_t, void* data) {
     auto* ctx = static_cast<LocateCtx*>(data);
-    if (static_cast<uintptr_t>(info->dlpi_addr) != ctx->target_base) {
+    bool contains = false;
+    for (int i = 0; i < info->dlpi_phnum; ++i) {
+        if (info->dlpi_phdr[i].p_type != PT_LOAD) {
+            continue;
+        }
+        const uintptr_t start = info->dlpi_addr + info->dlpi_phdr[i].p_vaddr;
+        const uintptr_t end = start + info->dlpi_phdr[i].p_memsz;
+        if (ctx->address >= start && ctx->address < end) {
+            contains = true;
+            break;
+        }
+    }
+    if (!contains) {
         return 0;
     }
     for (int i = 0; i < info->dlpi_phnum; ++i) {
@@ -158,12 +174,8 @@ bool imported_symbols(void* any_symbol_in_this_object, std::vector<std::string>*
     if (any_symbol_in_this_object == nullptr || out == nullptr) {
         return false;
     }
-    Dl_info dl_info{};
-    if (dladdr(any_symbol_in_this_object, &dl_info) == 0 || dl_info.dli_fbase == nullptr) {
-        return false;
-    }
     LocateCtx ctx;
-    ctx.target_base = reinterpret_cast<uintptr_t>(dl_info.dli_fbase);
+    ctx.address = reinterpret_cast<uintptr_t>(any_symbol_in_this_object);
     dl_iterate_phdr(locate_cb, &ctx);
     if (ctx.dyn == nullptr) {
         return false;
