@@ -4,6 +4,15 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      jre_url:
+        description: 'URL of a JRE tar.xz to embed (empty = build without a JRE)'
+        required: false
+        default: ''
+      jre_version:
+        description: 'Version stamp written into assets/jre/version.txt'
+        required: false
+        default: 'none'
 
 jobs:
   # Host tests exercise the EGL-free core (present sink abstraction, frame loop,
@@ -114,6 +123,24 @@ jobs:
           curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
           unzip -q /tmp/gradle.zip -d "$HOME/gradle-dist"
           echo "$HOME/gradle-dist/gradle-8.7/bin" >> "$GITHUB_PATH"
+
+      # Two asset packs: the launcher classes (always) and the JRE (only when a
+      # tarball is supplied). Both are plain zips that JreInstaller inflates with
+      # java.util.zip, so nothing here needs a native xz library.
+      - name: pack launcher classes
+        run: |
+          command -v zip >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y zip)
+          mkdir -p out/classes
+          javac -d out/classes --release 17 tools/probe/Probe.java
+          ./tools/make_pack.sh classes out/classes probe-1 app/src/main/assets
+
+      - name: pack embedded jre
+        if: ${{ inputs.jre_url != '' }}
+        run: |
+          curl -fsSL -o /tmp/jre.tar.xz "${{ inputs.jre_url }}"
+          ls -lh /tmp/jre.tar.xz
+          ./tools/make_pack.sh jre /tmp/jre.tar.xz "${{ inputs.jre_version }}" app/src/main/assets
+          find app/src/main/assets -name 'pack.zip' -printf '%p %s bytes\n'
 
       - name: assembleDebug
         run: gradle :app:assembleDebug --no-daemon --stacktrace --warning-mode=summary

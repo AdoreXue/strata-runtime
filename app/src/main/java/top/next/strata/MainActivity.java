@@ -126,6 +126,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         new Thread(() -> {
             String message;
             try {
+                JreInstaller.ensureClasses(MainActivity.this);
                 java.io.File jreDir = JreInstaller.ensure(MainActivity.this);
                 String classPath = new java.io.File(getFilesDir(), "classes").getAbsolutePath();
                 int processors = Runtime.getRuntime().availableProcessors();

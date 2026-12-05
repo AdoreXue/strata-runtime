@@ -44,17 +44,32 @@ public final class JreInstaller {
 
     /** Returns the directory holding the extracted JRE, extracting it if needed. */
     public static File ensure(Context context) throws IOException {
-        File target = new File(context.getFilesDir(), "jre");
-        String want = readAssetText(context, ASSET_DIR + "/pack.sha256").trim()
-                + " " + readAssetText(context, ASSET_DIR + "/version.txt").trim();
-        File stamp = new File(target, STAMP);
+        return ensurePack(context, ASSET_DIR, "jre", STAMP);
+    }
+
+    /**
+     * Extracts assets/app/pack.zip into files/classes. The launcher classpath is a
+     * directory we own, so a mod or a test main can be dropped in without rebuilding
+     * the APK; the pack is stamped the same way the JRE is.
+     */
+    public static File ensureClasses(Context context) throws IOException {
+        return ensurePack(context, "app", "classes", ".strata-classes-stamp");
+    }
+
+    /** Shared zip-pack installer: asset dir + target dir + stamp name. */
+    private static File ensurePack(Context context, String assetDir, String dirName, String stampName)
+            throws IOException {
+        File target = new File(context.getFilesDir(), dirName);
+        String want = readAssetText(context, assetDir + "/pack.sha256").trim()
+                + " " + readAssetText(context, assetDir + "/version.txt").trim();
+        File stamp = new File(target, stampName);
 
         if (target.isDirectory() && stamp.isFile() && want.equals(readFile(stamp).trim())) {
-            Log.i(TAG, "jre already extracted at " + target.getAbsolutePath());
+            Log.i(TAG, assetDir + " already extracted at " + target.getAbsolutePath());
             return target;
         }
 
-        Log.i(TAG, "extracting jre -> " + target.getAbsolutePath());
+        Log.i(TAG, "extracting " + assetDir + " -> " + target.getAbsolutePath());
         long started = System.currentTimeMillis();
         deleteTree(target);
         if (!target.mkdirs() && !target.isDirectory()) {
@@ -63,7 +78,7 @@ public final class JreInstaller {
 
         int entries = 0;
         long bytes = 0;
-        try (InputStream raw = context.getAssets().open(ASSET_DIR + "/pack.zip");
+        try (InputStream raw = context.getAssets().open(assetDir + "/pack.zip");
              ZipInputStream zip = new ZipInputStream(raw)) {
             ZipEntry entry;
             byte[] buffer = new byte[BUFFER];
@@ -96,7 +111,7 @@ public final class JreInstaller {
         try (FileOutputStream os = new FileOutputStream(stamp)) {
             os.write(want.getBytes("UTF-8"));
         }
-        Log.i(TAG, "jre extracted: " + entries + " files, " + bytes + " bytes in "
+        Log.i(TAG, assetDir + " extracted: " + entries + " files, " + bytes + " bytes in "
                 + (System.currentTimeMillis() - started) + " ms");
         return target;
     }
