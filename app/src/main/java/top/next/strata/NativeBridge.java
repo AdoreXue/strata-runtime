@@ -5,6 +5,10 @@ import android.view.Surface;
 /**
  * The only Java surface of the runtime. Every method here is called at most
  * once per lifecycle event: nothing in this class is on a per-frame path.
+ *
+ * The frame loop lives entirely in native code. This class never receives a
+ * per-frame callback (ADR-0011); the HUD polls {@link #nativeFrameStats()}
+ * from the UI thread at human speed.
  */
 public final class NativeBridge {
     static {
@@ -26,4 +30,17 @@ public final class NativeBridge {
     public static native void nativeDetachSurface();
 
     public static native int nativePresentOnce();
+
+    public static native int nativeResize(int width, int height);
+
+    /** Debug HUD only: "frames=.. avg=.. p50=.. p95=.. max=.. ms | present ...". */
+    public static native String nativeFrameStats();
+
+    public static native long nativeLoadPlugin(String path);
+
+    public static native int nativeAttachPlugin();
+
+    public static native String nativeDescribePlugin();
+
+    public static native void nativeDetachPlugin();
 }

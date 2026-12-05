@@ -6,6 +6,17 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Host tests exercise the EGL-free core (present sink abstraction, frame loop,
+  # handle table, plugin loader, symbol audit) against a fake sink, so acceptance
+  # items A2-A5 stay guarded without an Android device in the loop.
+  host-tests:
+    name: host tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: run host tests
+        run: ./test/host/run.sh
+
   native:
     name: native (arm64-v8a)
     runs-on: ubuntu-latest
@@ -39,6 +50,27 @@ jobs:
           cargo ndk -t arm64-v8a --platform 29 -o out/jniLibs build --release
           echo "--- exported symbols ---"
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only out/jniLibs/arm64-v8a/libstrata.so | grep -E "Java_|stratum_" | head -40
+          ls -lh out/jniLibs/arm64-v8a/
+
+      # The sample plugin is a plugin, not part of the core: it is built as its own
+      # .so against include/strata/plugin.h and must not link against libstrata.so.
+      - name: build sample plugin
+        run: |
+          TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "${TOOLCHAIN}/aarch64-linux-android29-clang++" \
+            -std=c++17 -O2 -fPIC -shared -fvisibility=hidden \
+            -I include \
+            -o out/jniLibs/arm64-v8a/libstratum_sample_triangle.so \
+            plugin/sample_triangle/triangle.cpp \
+            -lGLESv3 -llog
+          echo "--- plugin exports ---"
+          "${TOOLCHAIN}/llvm-nm" -D --defined-only out/jniLibs/arm64-v8a/libstratum_sample_triangle.so
+          echo "--- plugin imports (eglSwapBuffers must be absent) ---"
+          "${TOOLCHAIN}/llvm-nm" -D --undefined-only out/jniLibs/arm64-v8a/libstratum_sample_triangle.so
+          if "${TOOLCHAIN}/llvm-nm" -D --undefined-only out/jniLibs/arm64-v8a/libstratum_sample_triangle.so | grep -qE "eglSwapBuffers|ANativeWindow_|stratum_presenter_"; then
+            echo "::error::sample plugin imports a symbol it must not (ADR-0003)"
+            exit 1
+          fi
           ls -lh out/jniLibs/arm64-v8a/
 
       - uses: actions/upload-artifact@v4

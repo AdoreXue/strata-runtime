@@ -1,7 +1,9 @@
 #pragma once
 
+#include <strata/plugin.h>
 #include <strata/strata.h>
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdint>
 #include <mutex>
@@ -12,6 +14,7 @@ namespace stratum {
 
 #define STRATA_TAG "Strata"
 #define STRATA_HANDLE_TYPE_PRESENTER 1u
+#define STRATA_HANDLE_TYPE_PLUGIN 2u
 
 struct RuntimeState {
     bool initialized = false;
@@ -23,9 +26,19 @@ struct RuntimeState {
     bool adpf_available = false;
     stratum_caps caps{};
     bool caps_valid = false;
+    /* Which present sink backs the runtime; capability routing reports only the
+     * features of this one (ADR-0006). */
+    int32_t sink_kind = STRATUM_SINK_ANY;
 };
 
 RuntimeState& rt();
+
+/* JNI entries observed on the *calling* thread. The frame loop reads this on its
+ * own thread, so a non-zero value means something on the frame path crossed
+ * into Java — the A5 violation (ADR-0011). The JNI bridge wrappers call
+ * note_jni_call() on entry. */
+void note_jni_call();
+uint64_t jni_call_count();
 
 class HandleTable {
   public:

@@ -225,6 +225,150 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativePresentOnce(
     }
 }
 
+#[no_mangle]
+pub extern "system" fn Java_top_next_strata_NativeBridge_nativeResize(
+    _env: JniEnv,
+    _class: JObject,
+    width: i32,
+    height: i32,
+) -> i32 {
+    unsafe {
+        let handle = PRESENTER_HANDLE.load(Ordering::Acquire);
+        if handle == 0 {
+            return -1;
+        }
+        let status = stratum_presenter_resize(handle, width, height);
+        if status != OK {
+            log_error(&format!(
+                "stratum_presenter_resize({}x{}) failed: {}",
+                width,
+                height,
+                status_name(status)
+            ));
+        }
+        status
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_top_next_strata_NativeBridge_nativeFrameStats(
+    env: JniEnv,
+    _class: JObject,
+) -> JObject {
+    unsafe {
+        let mut stats: FrameStats = core::mem::zeroed();
+        stats.size = core::mem::size_of::<FrameStats>() as u32;
+        let status = stratum_frame_loop_stats(&mut stats);
+        if status != OK {
+            return return_string(env, &format!("error: {}", status_name(status)));
+        }
+        let text = format!(
+            "frames={} samples={} avg={:.2} p50={:.2} p95={:.2} max={:.2} ms | \
+             present req={} ok={} skip={} err={} draw_err={} jni={}",
+            stats.frames,
+            stats.samples,
+            stats.avg_ms,
+            stats.p50_ms,
+            stats.p95_ms,
+            stats.max_ms,
+            stats.present_requests,
+            stats.presents,
+            stats.skipped_frames,
+            stats.present_errors,
+            stats.draw_errors,
+            stats.jni_calls_in_frame
+        );
+        return_string(env, &text)
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_top_next_strata_NativeBridge_nativeLoadPlugin(
+    env: JniEnv,
+    _class: JObject,
+    path: JObject,
+) -> u64 {
+    unsafe {
+        let path = to_cstring(&read_jstring(env, path));
+        let mut handle: u64 = 0;
+        let status = stratum_plugin_load(path.as_ptr(), &mut handle);
+        if status != OK {
+            log_error(&format!(
+                "stratum_plugin_load('{}') failed: {}",
+                path.to_string_lossy(),
+                status_name(status)
+            ));
+            return 0;
+        }
+        PLUGIN_HANDLE.store(handle, Ordering::Release);
+        handle
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_top_next_strata_NativeBridge_nativeAttachPlugin(
+    _env: JniEnv,
+    _class: JObject,
+) -> i32 {
+    unsafe {
+        let presenter = PRESENTER_HANDLE.load(Ordering::Acquire);
+        let plugin = PLUGIN_HANDLE.load(Ordering::Acquire);
+        if presenter == 0 || plugin == 0 {
+            return -1;
+        }
+        let status = stratum_plugin_attach(presenter, plugin);
+        if status != OK {
+            log_error(&format!(
+                "stratum_plugin_attach failed: {}",
+                status_name(status)
+            ));
+        }
+        status
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_top_next_strata_NativeBridge_nativeDescribePlugin(
+    env: JniEnv,
+    _class: JObject,
+) -> JObject {
+    unsafe {
+        let plugin = PLUGIN_HANDLE.load(Ordering::Acquire);
+        if plugin == 0 {
+            return return_string(env, "(no plugin)");
+        }
+        let mut buffer = [0i8; 256];
+        let status = stratum_plugin_describe(plugin, buffer.as_mut_ptr(), buffer.len() as u32);
+        if status != OK {
+            return return_string(env, &format!("error: {}", status_name(status)));
+        }
+        return_string(env, &cstr_array(&buffer))
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_top_next_strata_NativeBridge_nativeDetachPlugin(
+    _env: JniEnv,
+    _class: JObject,
+) {
+    unsafe {
+        let presenter = PRESENTER_HANDLE.load(Ordering::Acquire);
+        if presenter != 0 {
+            let _ = stratum_plugin_detach(presenter);
+        }
+        let plugin = PLUGIN_HANDLE.swap(0, Ordering::AcqRel);
+        if plugin != 0 {
+            let status = stratum_plugin_destroy(plugin);
+            if status != OK {
+                log_error(&format!(
+                    "stratum_plugin_destroy failed: {}",
+                    status_name(status)
+                ));
+            }
+        }
+    }
+}
+
 extern "C" {
     // libandroid.so exports these directly.
     fn ANativeWindow_release(window: *mut c_void);
@@ -232,6 +376,7 @@ extern "C" {
 }
 
 static PRESENTER_HANDLE: AtomicU64 = AtomicU64::new(0);
+static PLUGIN_HANDLE: AtomicU64 = AtomicU64::new(0);
 
 fn log_error(message: &str) {
     let text = to_cstring(message);

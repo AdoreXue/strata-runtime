@@ -1,10 +1,41 @@
 #include <strata/strata.h>
 
+#include <cstdio>
+#include <cstring>
+#include <new>
+
 #include "frame_loop.h"
 #include "internal.h"
-#include "presenter.h"
+#include "plugin.h"
+#include "present_target.h"
+#include "sink_egl.h"
+#include "stats.h"
 
 using namespace stratum;
+
+namespace {
+
+PresentTarget* target_for(stratum_handle handle) {
+    return static_cast<PresentTarget*>(handles().get(handle, STRATA_HANDLE_TYPE_PRESENTER));
+}
+
+Plugin* plugin_for(stratum_handle handle) {
+    return static_cast<Plugin*>(handles().get(handle, STRATA_HANDLE_TYPE_PLUGIN));
+}
+
+/* Detaches whatever plugin currently draws into this target. */
+void detach_plugin_from(PresentTarget* target) {
+    if (target == nullptr || target->plugin == STRATUM_HANDLE_NULL) {
+        return;
+    }
+    Plugin* plugin = plugin_for(target->plugin);
+    if (plugin != nullptr) {
+        plugin_stop(plugin);
+    }
+    target->plugin = STRATUM_HANDLE_NULL;
+}
+
+}  // namespace
 
 extern "C" {
 
@@ -17,69 +48,214 @@ stratum_status stratum_presenter_create(void* native_window, stratum_handle* out
         return STRATUM_E_NOT_INITIALIZED;
     }
 
-    Presenter* presenter = nullptr;
-    stratum_status status =
-        presenter_create(reinterpret_cast<ANativeWindow*>(native_window), &presenter);
+    auto* target = new (std::nothrow) PresentTarget();
+    if (target == nullptr) {
+        return STRATUM_E_OUT_OF_MEMORY;
+    }
+    /* egl_sink_create takes ownership of the ANativeWindow reference. */
+    const stratum_status status = egl_sink_create(native_window, &target->sink);
     if (status != STRATUM_OK) {
+        delete target;
         return status;
     }
+    rt().sink_kind = static_cast<int32_t>(target->sink.kind);
 
     stratum_caps caps = rt().caps;
-    presenter_probe_caps(presenter, &caps);
+    caps.size = sizeof(caps);
+    egl_sink_fill_caps(&target->sink, &caps);
     rt().caps = caps;
     rt().caps_valid = true;
     SLOGI("caps: GLES %d.%d renderer=%s vendor=%s", caps.gl_es_major, caps.gl_es_minor,
           caps.renderer, caps.vendor);
 
-    *out_presenter = handles().alloc(presenter, STRATA_HANDLE_TYPE_PRESENTER);
+    const stratum_handle handle = handles().alloc(target, STRATA_HANDLE_TYPE_PRESENTER);
+    if (handle == STRATUM_HANDLE_NULL) {
+        present_target_destroy(target);
+        return STRATUM_E_OUT_OF_MEMORY;
+    }
+    *out_presenter = handle;
     return STRATUM_OK;
 }
 
-stratum_status stratum_presenter_set_clear_color(stratum_handle presenter_handle, float r, float g,
+stratum_status stratum_presenter_resize(stratum_handle presenter, int32_t width, int32_t height) {
+    PresentTarget* target = target_for(presenter);
+    if (target == nullptr) {
+        return STRATUM_E_STALE_HANDLE;
+    }
+    if (width <= 0 || height <= 0) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    if (target->sink.resize != nullptr) {
+        const stratum_status status = target->sink.resize(target->sink.self, width, height);
+        if (status != STRATUM_OK) {
+            return status;
+        }
+    }
+    target->width = width;
+    target->height = height;
+
+    Plugin* plugin = plugin_for(target->plugin);
+    if (plugin != nullptr && plugin->api != nullptr && plugin->api->resize != nullptr) {
+        const stratum_status status = plugin->api->resize(plugin->api->self, width, height);
+        if (status != STRATUM_OK) {
+            /* A plugin that cannot handle the new extent degrades, it does not
+             * take the surface down (ADR-0006). */
+            SLOGW("plugin '%s' resize(%dx%d) failed: %s", plugin->id.c_str(), width, height,
+                  stratum_status_name(status));
+        }
+    }
+    return STRATUM_OK;
+}
+
+stratum_status stratum_presenter_set_clear_color(stratum_handle presenter, float r, float g,
                                                  float b, float a) {
-    Presenter* presenter =
-        static_cast<Presenter*>(handles().get(presenter_handle, STRATA_HANDLE_TYPE_PRESENTER));
-    if (presenter == nullptr) {
+    PresentTarget* target = target_for(presenter);
+    if (target == nullptr) {
         return STRATUM_E_STALE_HANDLE;
     }
-    presenter->clear[0] = r;
-    presenter->clear[1] = g;
-    presenter->clear[2] = b;
-    presenter->clear[3] = a;
+    target->clear[0] = r;
+    target->clear[1] = g;
+    target->clear[2] = b;
+    target->clear[3] = a;
     return STRATUM_OK;
 }
 
-stratum_status stratum_presenter_present(stratum_handle presenter_handle) {
-    Presenter* presenter =
-        static_cast<Presenter*>(handles().get(presenter_handle, STRATA_HANDLE_TYPE_PRESENTER));
-    if (presenter == nullptr) {
+stratum_status stratum_presenter_present(stratum_handle presenter) {
+    PresentTarget* target = target_for(presenter);
+    if (target == nullptr) {
         return STRATUM_E_STALE_HANDLE;
     }
-    return presenter_present(presenter);
+    frame_stats().note_present_request();
+    return present_target_present(target, 0);
 }
 
-stratum_status stratum_presenter_destroy(stratum_handle presenter_handle) {
-    Presenter* presenter =
-        static_cast<Presenter*>(handles().get(presenter_handle, STRATA_HANDLE_TYPE_PRESENTER));
-    if (presenter == nullptr) {
+stratum_status stratum_presenter_destroy(stratum_handle presenter) {
+    PresentTarget* target = target_for(presenter);
+    if (target == nullptr) {
         return STRATUM_E_STALE_HANDLE;
     }
-    handles().release(presenter_handle);
-    presenter_destroy(presenter);
+    /* Detach before releasing the handle: the frame loop checks handle validity
+     * every iteration and exits on its own (ADR-0003, A3). */
+    detach_plugin_from(target);
+    handles().release(presenter);
+    present_target_destroy(target);
     return STRATUM_OK;
 }
 
-stratum_status stratum_frame_loop_start(stratum_handle presenter_handle, int32_t target_fps) {
-    Presenter* presenter =
-        static_cast<Presenter*>(handles().get(presenter_handle, STRATA_HANDLE_TYPE_PRESENTER));
-    if (presenter == nullptr) {
+stratum_status stratum_frame_loop_start(stratum_handle presenter, int32_t target_fps) {
+    if (target_for(presenter) == nullptr) {
         return STRATUM_E_STALE_HANDLE;
     }
-    return frame_loop().start(presenter_handle, target_fps);
+    return frame_loop().start(presenter, target_fps);
 }
 
 stratum_status stratum_frame_loop_stop(void) {
     frame_loop().stop();
+    return STRATUM_OK;
+}
+
+stratum_status stratum_frame_loop_stats(stratum_frame_stats* out_stats) {
+    if (out_stats == nullptr) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    if (out_stats->size != 0 && out_stats->size < sizeof(stratum_frame_stats)) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    frame_stats().snapshot(out_stats);
+    return STRATUM_OK;
+}
+
+stratum_status stratum_plugin_load(const char* library_path, stratum_handle* out_plugin) {
+    if (out_plugin == nullptr) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    *out_plugin = STRATUM_HANDLE_NULL;
+    Plugin* plugin = nullptr;
+    const stratum_status status = plugin_load(library_path, &plugin);
+    if (status != STRATUM_OK) {
+        return status;
+    }
+    const stratum_handle handle = handles().alloc(plugin, STRATA_HANDLE_TYPE_PLUGIN);
+    if (handle == STRATUM_HANDLE_NULL) {
+        plugin_destroy(plugin);
+        return STRATUM_E_OUT_OF_MEMORY;
+    }
+    plugin->handle = handle;
+    *out_plugin = handle;
+    return STRATUM_OK;
+}
+
+stratum_status stratum_plugin_attach(stratum_handle presenter, stratum_handle plugin_handle) {
+    PresentTarget* target = target_for(presenter);
+    if (target == nullptr) {
+        return STRATUM_E_STALE_HANDLE;
+    }
+    Plugin* plugin = plugin_for(plugin_handle);
+    if (plugin == nullptr) {
+        return STRATUM_E_STALE_HANDLE;
+    }
+    if (target->plugin == plugin_handle) {
+        return STRATUM_OK;
+    }
+    detach_plugin_from(target);
+
+    const stratum_status status = plugin_start(plugin, target);
+    if (status != STRATUM_OK) {
+        return status;
+    }
+    target->plugin = plugin_handle;
+    return STRATUM_OK;
+}
+
+stratum_status stratum_plugin_detach(stratum_handle presenter) {
+    PresentTarget* target = target_for(presenter);
+    if (target == nullptr) {
+        return STRATUM_E_STALE_HANDLE;
+    }
+    detach_plugin_from(target);
+    return STRATUM_OK;
+}
+
+stratum_status stratum_plugin_destroy(stratum_handle plugin_handle) {
+    Plugin* plugin = plugin_for(plugin_handle);
+    if (plugin == nullptr) {
+        return STRATUM_E_STALE_HANDLE;
+    }
+    /* Clear the back-reference first so a destroyed plugin is never referenced by
+     * a live target. */
+    if (plugin->attached_to != nullptr) {
+        plugin->attached_to->plugin = STRATUM_HANDLE_NULL;
+    }
+    handles().release(plugin_handle);
+    plugin_destroy(plugin);
+    return STRATUM_OK;
+}
+
+stratum_status stratum_plugin_describe(stratum_handle plugin_handle, char* out, uint32_t out_size) {
+    if (out == nullptr || out_size == 0) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    Plugin* plugin = plugin_for(plugin_handle);
+    if (plugin == nullptr) {
+        return STRATUM_E_STALE_HANDLE;
+    }
+    const stratum_plugin_desc* desc = plugin->desc;
+    if (desc == nullptr) {
+        return STRATUM_E_PLUGIN_REJECTED;
+    }
+    const int written =
+        std::snprintf(out, out_size, "%s v%u.%u.%u abi=%u.%u.%u kind=%u sink=%u caps=%u/%u",
+                      desc->id != nullptr ? desc->id : "?", desc->version[0], desc->version[1],
+                      desc->version[2], desc->abi[0], desc->abi[1], desc->abi[2], desc->kind,
+                      desc->sink, desc->caps_required_count, desc->caps_optional_count);
+    if (written < 0) {
+        out[0] = '\0';
+        return STRATUM_E_INVALID_ARG;
+    }
+    if (static_cast<uint32_t>(written) >= out_size) {
+        out[out_size - 1] = '\0';
+        return STRATUM_E_INVALID_ARG;
+    }
     return STRATUM_OK;
 }
 

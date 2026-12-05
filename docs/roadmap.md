@@ -2,7 +2,7 @@
 
 每个里程碑都必须能**被验证**，不能验证的不算完成。
 
-## M0 骨架与加载（当前）
+## M0 骨架与加载（已完成）
 
 - 仓库骨架、构建脚本、versions.env、CI 工作流
 - libstrata.so 可编出（空实现 + JNI 入口 + 日志）
@@ -15,11 +15,18 @@
 3. 五种坏插件（哈希不符 / ABI 不符 / 依赖成环 / 缺 required 能力 / 导入 eglSwapBuffers）全部被拒载，错误码正确，进程存活。
 4. 日志格式统一（模块 + 级别 + 时间戳），可 grep。
 
-## M1 呈现闭环（无 JVM）
+## M1 呈现闭环（无 JVM，当前）
 
 - 核心持有 EGL + ANativeWindow，帧循环跑起来
 - present 请求 → 帧尾 present sink 呈现；ADPF 上报与目标帧时间（API 33+，29–32 走固定节奏）
 - 样例插件通过函数表画一个三角形
+
+**已落地（ABI 0.2.0）**
+- `PresentSinkV1` 抽象（`core/src/present_sink.h`）+ EGL 实现（`core/src/sink_egl.cpp`，全进程唯一 `eglSwapBuffers`）+ 可替换的假 sink（宿主测试用）。
+- 插件契约 `include/strata/plugin.h`：单导出 `stratum_plugin_query`，size + major/minor 协商，`stratum_host_api_v1`（present_request / get_caps / has_capability / log）与 `stratum_plugin_api_v1`（init / resize / draw_frame / shutdown）。
+- 帧统计 `stratum_frame_stats`（frames / present_requests / presents / skipped / p50 / p95 / max / jni_calls_in_frame），`stratum_frame_loop_stats` 取快照。
+- 符号审计：单张无条件禁止表共 18 项（ADR-0013 第三版）。
+- 宿主测试 `test/host/run.sh`：82 项检查，覆盖 A2–A5 的宿主侧对账；CI 每次 push 都跑。
 
 **验收**
 1. 画面稳定 60/120fps，帧时间日志 p95 达标。

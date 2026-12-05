@@ -3,6 +3,7 @@
 - 状态：已接受
 - 日期：2026-12-05
 - 修订：2026-12-05 第二版，保留符号集按 present sink 参数化（对应技术栈评审 B-3），补审计实现细节
+- 修订：2026-12-05 第三版，M1 实现期实测推翻参数化，改为单张无条件禁止表（见第 4 节）
 
 ## 背景
 
@@ -32,7 +33,7 @@
 }
 ```
 
-- `sink` 决定第 4 节的保留符号集用哪一套。
+- `sink` 只用于加载期校验「核心当前的 sink 能否服务这个插件」，**不再**影响保留符号集（见第 4 节修订）。
 - `capabilities.required` 缺任意一条即拒载（**不是**降级——required 是硬承诺）；`optional` 缺了不拒载，运行期查询返回安全值（ADR-0006）。
 
 ### 2. 加载流程（全部在核心侧，宿主只提供路径字符串）
@@ -48,19 +49,25 @@
 
 插件之间不直接解析对方符号（纪律③）。`RTLD_LOCAL` 让插件只能看见 libc 与核心显式提供的符号；跨插件调用必须走核心的版本化函数表。副作用是插件也不能通过 `dlsym(RTLD_DEFAULT, …)` 摸到别人的东西——这正是我们要的。
 
-### 4. 符号审计：按 sink 参数化的保留集
+### 4. 符号审计：一张无条件禁止的保留集
 
 审计目标是「导入（UND）符号」而不是「导出符号」：插件如果 `extern` 声明并调用 `eglSwapBuffers`，它在自己的 `.dynsym` 里就是一条 UND 记录。
 
-**恒禁止（任何 sink）**
-- `ANativeWindow_fromSurface`、`ANativeWindow_acquire`、`ANativeWindow_setBuffersGeometry`
-- `stratum_runtime_shutdown`、任何 `stratum_presenter_*` 内部实现符号
+**⚠ 修订（2026-12-05，M1 实现期）**：第二版把保留集按 `sink` 参数化，实现时立刻暴露了漏洞——插件声明 `sink: "any"` 时任何一张 sink 专属表都不生效，一个带着 `eglSwapBuffers` 导入的恶意插件顺利加载（宿主测试 `bad_plugin` 用例实际命中）。根因是**抢占呈现权与用哪种 sink 无关**：`any` 的意思是「两种 sink 都能跑」，约束应当更严而不是更松。故保留集统一为一张无条件禁止表。
 
-**`sink == "egl"` 时额外禁止**
+**无条件禁止（任何 sink，共 18 项）**
+
+窗口所有权：
+- `ANativeWindow_fromSurface`、`ANativeWindow_acquire`、`ANativeWindow_release`、`ANativeWindow_setBuffersGeometry`
+
+核心生命周期：
+- `stratum_runtime_shutdown`、`stratum_presenter_create`、`stratum_presenter_present`、`stratum_presenter_destroy`
+
+EGL 呈现与 Surface 所有权：
 - `eglSwapBuffers`、`eglSwapBuffersWithDamageKHR`
-- `eglCreateWindowSurface`、`eglDestroySurface`、`eglCreatePlatformWindowSurface`
+- `eglCreateWindowSurface`、`eglDestroySurface`、`eglCreatePlatformWindowSurface`、`eglCreatePlatformWindowSurfaceEXT`
 
-**`sink == "vk"` 时额外禁止**
+Vulkan 呈现与 Surface 所有权（路径 B）：
 - `vkQueuePresentKHR`、`vkAcquireNextImageKHR`
 - `vkCreateAndroidSurfaceKHR`、`vkDestroySurfaceKHR`
 
@@ -81,7 +88,7 @@
 
 - 正面：插件被卸载/升级时，核心只需重新登记哈希，不重启进程。
 - 正面：越权在加载期就被拦下，而不是运行时随机崩。
-- 正面：保留集随 sink 变化，路径 B 进来后不需要再改这一篇。
+- 正面：保留集与 sink 解耦，路径 B 进来后不需要再改这一篇，也不会再出现「声明 any 就绕开检查」的漏洞。
 - 负面：每次插件更新都要重算哈希（宿主侧做，成本可忽略）。
 - 负面：`RTLD_LOCAL` 下插件不能互通，跨插件调用要核心转发，多一层间接。
 - 负面：审计盲区无法消除（第 5 节）。
@@ -91,7 +98,7 @@
 - **插件是 zip/dir 形态**：无法从 nativeLibraryDir 加载，撞 W^X。否决。
 - **插件与核心同进程但用 seccomp 隔离**：Android 上不可用。否决。
 - **只信任签名不做符号审计**：签名只能证明来源，证明不了行为。否决。
-- **把保留符号集写死一份**：路径 B 一进来就得改代码。否决（按 sink 参数化）。
+- **把保留符号集写死一份**：曾以「路径 B 一进来就得改代码」为由否决，改为按 sink 参数化；M1 实测证明参数化会漏掉 `sink: "any"`，且违反呈现契约与 sink 类型无关，故回到单张无条件禁止表。
 
 ## 验证方式
 

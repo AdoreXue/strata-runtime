@@ -4,18 +4,41 @@ import android.app.Activity;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
+/**
+ * Debug host. It owns the Surface, hands it to the core, and asks the core to
+ * present. It never renders: the frame loop runs on its own native thread.
+ */
 public final class MainActivity extends Activity implements SurfaceHolder.Callback {
     private static final String TAG = "StrataHost";
+    private static final int TARGET_FPS = 60;
+    private static final long HUD_INTERVAL_MS = 1000L;
 
     private TextView status;
+    private TextView stats;
     private boolean runtimeReady;
+    private boolean attached;
+    private long pluginHandle;
+    private final Handler hud = new Handler(Looper.getMainLooper());
+    private final Runnable hudTick = new Runnable() {
+        @Override
+        public void run() {
+            if (attached) {
+                stats.setText(NativeBridge.nativeFrameStats());
+                hud.postDelayed(this, HUD_INTERVAL_MS);
+            }
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -27,19 +50,40 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         root.addView(surfaceView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(24, 48, 24, 24);
+
         status = new TextView(this);
         status.setTextColor(Color.WHITE);
         status.setTextSize(12f);
-        status.setPadding(24, 48, 24, 24);
-        root.addView(status, new FrameLayout.LayoutParams(
+        panel.addView(status);
+
+        stats = new TextView(this);
+        stats.setTextColor(Color.CYAN);
+        stats.setTextSize(11f);
+        panel.addView(stats);
+
+        Button pluginButton = new Button(this);
+        pluginButton.setText("load sample plugin");
+        pluginButton.setOnClickListener(v -> loadSamplePlugin());
+        panel.addView(pluginButton);
+
+        Button presentButton = new Button(this);
+        presentButton.setText("present one frame");
+        presentButton.setOnClickListener(v -> {
+            int rc = NativeBridge.nativePresentOnce();
+            Log.i(TAG, "presentOnce -> " + rc);
+        });
+        panel.addView(presentButton);
+
+        root.addView(panel, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP));
-
         setContentView(root);
 
         String abi = NativeBridge.nativeAbiVersion();
         Log.i(TAG, "strata abi " + abi);
-
         int rc = NativeBridge.nativeInit(
                 getApplicationInfo().nativeLibraryDir,
                 getFilesDir().getAbsolutePath(),
@@ -50,30 +94,56 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         status.setText("abi " + abi + "\ninit rc=" + rc);
     }
 
+    private void loadSamplePlugin() {
+        if (!runtimeReady) {
+            status.setText("runtime not initialized");
+            return;
+        }
+        String path = getApplicationInfo().nativeLibraryDir + "/libstratum_sample_triangle.so";
+        pluginHandle = NativeBridge.nativeLoadPlugin(path);
+        String desc = NativeBridge.nativeDescribePlugin();
+        int rc = NativeBridge.nativeAttachPlugin();
+        Log.i(TAG, "loadPlugin -> " + pluginHandle + " attach -> " + rc);
+        status.setText("plugin handle=" + pluginHandle + "\nattach rc=" + rc + "\n" + desc);
+    }
+
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
         if (!runtimeReady) {
             return;
         }
-        int rc = NativeBridge.nativeAttachSurface(holder.getSurface(), 60);
-        String caps = NativeBridge.nativeCaps();
-        Log.i(TAG, "attachSurface -> " + rc + " | " + caps);
+        int rc = NativeBridge.nativeAttachSurface(holder.getSurface(), TARGET_FPS);
+        attached = rc == 0;
+        Log.i(TAG, "attachSurface -> " + rc + " | " + NativeBridge.nativeCaps());
         status.setText("abi " + NativeBridge.nativeAbiVersion()
                 + "\nattach rc=" + rc
-                + "\n" + caps);
+                + "\n" + NativeBridge.nativeCaps());
+        if (attached) {
+            hud.postDelayed(hudTick, HUD_INTERVAL_MS);
+        }
     }
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        if (attached) {
+            NativeBridge.nativeResize(width, height);
+        }
     }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
+        hud.removeCallbacks(hudTick);
+        attached = false;
+        if (pluginHandle != 0L) {
+            NativeBridge.nativeDetachPlugin();
+            pluginHandle = 0L;
+        }
         NativeBridge.nativeDetachSurface();
     }
 
     @Override
     protected void onDestroy() {
+        hud.removeCallbacks(hudTick);
         NativeBridge.nativeShutdown();
         super.onDestroy();
     }

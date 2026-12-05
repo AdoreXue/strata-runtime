@@ -3,27 +3,29 @@
 #include <strata/strata.h>
 
 #include <atomic>
+#include <cstdint>
 #include <thread>
 
 namespace stratum {
 
+/* Drives present targets. One loop per runtime; start binds to a presenter
+ * handle, stop joins the thread. The loop never touches Java (ADR-0011) and
+ * never swaps by itself: it asks the attached plugin to draw, then presents
+ * through the sink if the plugin requested it. */
 class FrameLoop {
   public:
-    FrameLoop() = default;
     ~FrameLoop();
 
-    stratum_status start(stratum_handle presenter, int32_t target_fps);
+    stratum_status start(uint64_t presenter_handle, int32_t target_fps);
     void stop();
-    uint64_t frames() const { return frames_.load(); }
+    bool running() const { return running_.load(std::memory_order_acquire); }
 
   private:
-    void run();
+    void run(uint64_t presenter_handle, int32_t target_fps);
 
     std::thread thread_;
+    std::atomic<bool> stop_requested_{false};
     std::atomic<bool> running_{false};
-    std::atomic<uint64_t> frames_{0};
-    stratum_handle presenter_ = STRATUM_HANDLE_NULL;
-    int32_t target_fps_ = 60;
 };
 
 FrameLoop& frame_loop();

@@ -1,0 +1,18 @@
+{
+  "id": "top.next.strata.sample.triangle",
+  "name": "Sample Triangle",
+  "version": "1.0.0",
+  "abi": "1.0.0",
+  "kind": "graphics",
+  "sink": "egl",
+  "library": "libstratum_sample_triangle.so",
+  "requires": [
+    "present.egl",
+    "gl.es3.0"
+  ],
+  "optional": [
+    "gl.ext.GL_OES_vertex_array_object",
+    "adpf"
+  ],
+  "description": "Reference plugin: draws a triangle and presents through the core."
+}

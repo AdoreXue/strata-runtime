@@ -30,6 +30,25 @@ pub struct Caps {
     pub gl_version: [c_char; 64],
 }
 
+#[repr(C)]
+pub struct FrameStats {
+    pub size: u32,
+    pub target_fps: i32,
+    pub samples: u32,
+    pub frames: u64,
+    pub present_requests: u64,
+    pub presents: u64,
+    pub skipped_frames: u64,
+    pub present_errors: u64,
+    pub draw_errors: u64,
+    pub jni_calls_in_frame: u64,
+    pub refresh_hz: f64,
+    pub avg_ms: f64,
+    pub p50_ms: f64,
+    pub p95_ms: f64,
+    pub max_ms: f64,
+}
+
 extern "C" {
     // C++ core
     pub fn stratum_runtime_init(cfg: *const RuntimeConfig) -> i32;
@@ -41,9 +60,17 @@ extern "C" {
     pub fn stratum_presenter_create(window: *mut c_void, out: *mut u64) -> i32;
     pub fn stratum_presenter_set_clear_color(h: u64, r: f32, g: f32, b: f32, a: f32) -> i32;
     pub fn stratum_presenter_present(h: u64) -> i32;
+    pub fn stratum_presenter_resize(h: u64, width: i32, height: i32) -> i32;
     pub fn stratum_presenter_destroy(h: u64) -> i32;
     pub fn stratum_frame_loop_start(h: u64, target_fps: i32) -> i32;
     pub fn stratum_frame_loop_stop() -> i32;
+    pub fn stratum_frame_loop_stats(out_stats: *mut FrameStats) -> i32;
+
+    pub fn stratum_plugin_load(path: *const c_char, out_plugin: *mut u64) -> i32;
+    pub fn stratum_plugin_attach(presenter: u64, plugin: u64) -> i32;
+    pub fn stratum_plugin_detach(presenter: u64) -> i32;
+    pub fn stratum_plugin_destroy(plugin: u64) -> i32;
+    pub fn stratum_plugin_describe(plugin: u64, out: *mut c_char, out_size: u32) -> i32;
 
     // JNI bridge: JNI entry points live in the JNIEnv function table, which is not
     // linkable from Rust, so the C++ core exposes them as flat C functions.

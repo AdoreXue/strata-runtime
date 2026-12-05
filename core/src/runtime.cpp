@@ -5,6 +5,13 @@
 
 #include <dlfcn.h>
 
+#include "frame_loop.h"
+#include "plugin.h"
+
+/* The C ABI definitions below sit at namespace scope (extern "C" cannot live
+ * inside a named namespace), so the internals they use are imported here. */
+using namespace stratum;
+
 namespace stratum {
 namespace {
 
@@ -114,6 +121,13 @@ bool probe_adpf() {
 
 }  // namespace
 
+}  // namespace stratum
+
+/* The public C ABI. These definitions need C language linkage so the Rust shell
+ * (rust/strata/src/ffi.rs) and any host linking libstrata.so resolve unmangled
+ * names; declaring them inside namespace stratum would mangle them. */
+extern "C" {
+
 const char* stratum_status_name(stratum_status status) {
     switch (status) {
         case STRATUM_OK:
@@ -140,12 +154,35 @@ const char* stratum_status_name(stratum_status status) {
             return "E_PLUGIN_REJECTED";
         case STRATUM_E_TIMEOUT:
             return "E_TIMEOUT";
+        case STRATUM_E_INVALID_HANDLE:
+            return "E_INVALID_HANDLE";
         default:
             return "E_UNKNOWN";
     }
 }
 
-const char* stratum_runtime_abi_string(void) { return "0.1.0"; }
+const char* stratum_runtime_abi_string(void) { return STRATA_ABI_STRING; }
+
+}  // extern "C"
+
+namespace stratum {
+
+namespace {
+
+/* Thread-local on purpose: the frame loop compares its own thread's count before
+ * and after a frame, so a host thread calling into JNI cannot mask a violation
+ * that happened on the loop thread. */
+thread_local uint64_t t_jni_calls = 0;
+
+}  // namespace
+
+void note_jni_call() { ++t_jni_calls; }
+
+uint64_t jni_call_count() { return t_jni_calls; }
+
+}  // namespace stratum
+
+extern "C" {
 
 stratum_status stratum_runtime_init(const stratum_runtime_config* cfg) {
     if (cfg == nullptr || cfg->size < sizeof(stratum_runtime_config)) {
@@ -173,6 +210,9 @@ stratum_status stratum_runtime_init(const stratum_runtime_config* cfg) {
     state.caps.vendor[0] = '\0';
     state.caps.gl_version[0] = '\0';
     state.caps_valid = false;
+    /* No sink exists until a presenter is created; capability routing reports
+     * "not EGL, not VK" until then (ADR-0006). */
+    state.sink_kind = STRATUM_SINK_ANY;
 
     state.initialized = true;
 
@@ -186,9 +226,14 @@ void stratum_runtime_shutdown(void) {
     if (!state.initialized) {
         return;
     }
+    /* Order matters: the loop must be gone before plugins unload, or a plugin
+     * would be calling into a library that is about to be dlclose'd. */
+    frame_loop().stop();
+    plugin_unload_all();
     SLOGI("Strata runtime shutdown, live handles=%zu", handles().live_count());
     state.initialized = false;
     state.caps_valid = false;
+    state.sink_kind = STRATUM_SINK_ANY;
 }
 
 stratum_status stratum_runtime_caps(stratum_caps* out_caps) {
@@ -206,4 +251,4 @@ stratum_status stratum_runtime_caps(stratum_caps* out_caps) {
     return STRATUM_OK;
 }
 
-}  // namespace stratum
+}  // extern "C"
