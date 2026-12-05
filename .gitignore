@@ -6,3 +6,9 @@ local.properties
 *.aab
 .cxx/
 .idea/
+# native / build outputs
+target/
+out/
+app/build/
+.gradle/
+local.properties

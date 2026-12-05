@@ -1,0 +1,55 @@
+//! Raw bindings to the C++ core and to the JNI surface. Everything here is
+//! `unsafe` and is wrapped by safe functions in `lib.rs`.
+
+use core::ffi::{c_char, c_void};
+
+pub type JniEnv = *mut c_void;
+pub type JObject = *mut c_void;
+
+pub type LogSink = unsafe extern "C" fn(level: i32, message: *const c_char);
+
+#[repr(C)]
+pub struct RuntimeConfig {
+    pub size: u32,
+    pub native_library_dir: *const c_char,
+    pub files_dir: *const c_char,
+    pub cache_dir: *const c_char,
+    pub api_level: i32,
+    pub log_sink: Option<LogSink>,
+}
+
+#[repr(C)]
+pub struct Caps {
+    pub size: u32,
+    pub api_level: i32,
+    pub has_adpf: i32,
+    pub gl_es_major: i32,
+    pub gl_es_minor: i32,
+    pub renderer: [c_char; 128],
+    pub vendor: [c_char; 128],
+    pub gl_version: [c_char; 64],
+}
+
+extern "C" {
+    // C++ core
+    pub fn stratum_runtime_init(cfg: *const RuntimeConfig) -> i32;
+    pub fn stratum_runtime_shutdown();
+    pub fn stratum_runtime_abi_string() -> *const c_char;
+    pub fn stratum_runtime_caps(out_caps: *mut Caps) -> i32;
+    pub fn stratum_status_name(status: i32) -> *const c_char;
+
+    pub fn stratum_presenter_create(window: *mut c_void, out: *mut u64) -> i32;
+    pub fn stratum_presenter_set_clear_color(h: u64, r: f32, g: f32, b: f32, a: f32) -> i32;
+    pub fn stratum_presenter_present(h: u64) -> i32;
+    pub fn stratum_presenter_destroy(h: u64) -> i32;
+    pub fn stratum_frame_loop_start(h: u64, target_fps: i32) -> i32;
+    pub fn stratum_frame_loop_stop() -> i32;
+
+    // JNI (resolved at load time from the runtime's own exported symbols)
+    pub fn GetStringUTFChars(env: JniEnv, s: JObject, is_copy: *mut u8) -> *const c_char;
+    pub fn ReleaseStringUTFChars(env: JniEnv, s: JObject, chars: *const c_char);
+    pub fn NewStringUTF(env: JniEnv, bytes: *const c_char) -> JObject;
+
+    // NDK
+    pub fn ANativeWindow_fromSurface(env: JniEnv, surface: JObject) -> *mut c_void;
+}

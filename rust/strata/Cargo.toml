@@ -1,0 +1,12 @@
+[package]
+name = "strata"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "strata"
+crate-type = ["cdylib"]
+
+[build-dependencies]
+cc = "1.0"

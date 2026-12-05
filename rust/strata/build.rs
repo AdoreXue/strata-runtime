@@ -1,0 +1,41 @@
+use std::path::PathBuf;
+
+fn main() {
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let root = manifest.join("..").join("..");
+    let core = root.join("core").join("src");
+    let include = root.join("include");
+
+    let sources = [
+        "log.cpp",
+        "runtime.cpp",
+        "presenter.cpp",
+        "frame_loop.cpp",
+        "abi.cpp",
+    ];
+
+    let mut build = cc::Build::new();
+    build
+        .cpp(true)
+        .std("c++17")
+        .include(&include)
+        .include(&core)
+        .flag_if_supported("-fno-rtti")
+        .flag_if_supported("-fvisibility=hidden")
+        .flag_if_supported("-Wall")
+        .flag_if_supported("-Wextra");
+
+    for source in sources {
+        build.file(core.join(source));
+    }
+    build.compile("strata_core");
+
+    // Rust is the outer shell; the C++ core is linked statically into libstrata.so.
+    println!("cargo:rustc-link-lib=static=c++_static");
+    println!("cargo:rustc-link-lib=log");
+    println!("cargo:rustc-link-lib=android");
+    println!("cargo:rustc-link-lib=EGL");
+    println!("cargo:rustc-link-lib=GLESv3");
+    println!("cargo:rerun-if-changed={}", core.display());
+    println!("cargo:rerun-if-changed={}", include.display());
+}
