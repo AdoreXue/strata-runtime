@@ -82,6 +82,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         jvmButton.setOnClickListener(v -> bootJvm());
         panel.addView(jvmButton);
 
+        Button probeButton = new Button(this);
+        probeButton.setText("run probe main");
+        probeButton.setOnClickListener(v -> runProbe());
+        panel.addView(probeButton);
+
         root.addView(panel, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP));
@@ -126,12 +131,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         new Thread(() -> {
             String message;
             try {
-                JreInstaller.ensureClasses(MainActivity.this);
-                java.io.File jreDir = JreInstaller.ensure(MainActivity.this);
-                String classPath = new java.io.File(getFilesDir(), "classes").getAbsolutePath();
-                int processors = Runtime.getRuntime().availableProcessors();
-                int rc = NativeBridge.nativeBootJvm(
-                        jreDir.getAbsolutePath(), classPath, 1024, 256, processors);
+                int rc = ensureJvm();
                 String info = NativeBridge.nativeJvmInfo();
                 Log.i(TAG, "bootJvm -> " + rc + " | " + info);
                 message = "bootJvm rc=" + rc + "\n" + info;
@@ -142,6 +142,51 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             String text = message;
             runOnUiThread(() -> status.setText(text));
         }, "strata-jre-boot").start();
+    }
+
+    /** Unpacks both asset packs and boots HotSpot; returns the boot status code. */
+    private int ensureJvm() throws java.io.IOException {
+        JreInstaller.ensureClasses(this);
+        java.io.File jreDir = JreInstaller.ensure(this);
+        String classPath = new java.io.File(getFilesDir(), "classes").getAbsolutePath();
+        int processors = Runtime.getRuntime().availableProcessors();
+        return NativeBridge.nativeBootJvm(
+                jreDir.getAbsolutePath(), classPath, 1024, 256, processors);
+    }
+
+    /**
+     * Boots the JVM and runs {@code top.next.strata.probe.Probe}. The probe writes
+     * its findings to files/probe.txt, which is the only way to see what the
+     * embedded runtime actually reported on a device without a logcat session.
+     */
+    private void runProbe() {
+        if (!runtimeReady) {
+            status.setText("runtime not initialized");
+            return;
+        }
+        status.setText("booting jvm ...");
+        new Thread(() -> {
+            String message;
+            try {
+                int rc = ensureJvm();
+                if (rc != 0) {
+                    message = "boot failed rc=" + rc;
+                } else {
+                    int run = NativeBridge.nativeRunMain("top.next.strata.probe.Probe");
+                    java.io.File report = new java.io.File(getFilesDir(), "probe.txt");
+                    String text = report.exists()
+                            ? new String(java.nio.file.Files.readAllBytes(report.toPath()),
+                                    java.nio.charset.StandardCharsets.UTF_8)
+                            : "(probe wrote no report)";
+                    message = "runMain rc=" + run + "\n" + text;
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "probe failed", e);
+                message = "probe failed: " + e;
+            }
+            String text = message;
+            runOnUiThread(() -> status.setText(text));
+        }, "strata-probe").start();
     }
 
     @Override
