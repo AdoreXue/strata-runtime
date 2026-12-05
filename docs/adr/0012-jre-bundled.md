@@ -20,6 +20,10 @@ JRE 分两类内容，**它们的落地位置不同**：
 - **数据部分**（`lib/modules`、`lib/*.jar`、`conf/`、`release`）以资产包 `assets/jre/pack.zip` 形式随包，首次启动解压到 `files/jre/`，校验 sha256 后写入版本戳。
   - 用 zip 而不是 tar.xz：`java.util.zip` 能直接 inflate，不需要额外的 native xz 依赖，安装器 `JreInstaller` 是纯 Java。
   - 目录穿越用 `getCanonicalPath().startsWith(target)` 拦截；版本戳**最后写**，进程被杀不会留下半成品被当成可用。
+- 两份 .so 要不要都留，由 `tools/make_pack.sh` 的 `STRATA_JRE_LIBS`（CI 输入 `jre_libs`）决定，默认 `both`：
+  - `both`：jniLibs 和资产包各一份，APK 大约多 18 MB，换来 `jvm_locate()` 的绝对路径兜底；
+  - `jni`：只在 jniLibs 留一份，资产包不含 .so。体积最小，但裸名映射一旦失败就没有第二条路（`jvm_boot` 直接返回 `STRATA_E_IO`）；
+  - `assets`：只在资产包留一份，走解压后的绝对路径，用于在设备上验证兜底那条路。
 
 ### 2. JNI Invocation 的前提：必须来自我们自己的 libjvm.so
 

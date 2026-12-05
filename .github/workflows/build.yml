@@ -13,6 +13,15 @@ on:
         description: 'Version stamp written into assets/jre/version.txt'
         required: false
         default: 'none'
+      jre_libs:
+        # Where the JRE's shared objects go. "both" ships them in jniLibs and in
+        # the asset pack: the APK is ~18 MB larger but jvm_boot keeps its
+        # absolute-path fallback. "jni" is the small production layout and gives
+        # up that fallback (ADR-0012).
+        description: 'Where to place JRE shared objects'
+        type: choice
+        options: [both, jni, assets]
+        default: both
 
 jobs:
   # Host tests exercise the EGL-free core (present sink abstraction, frame loop,
@@ -136,6 +145,8 @@ jobs:
 
       - name: pack embedded jre
         if: ${{ inputs.jre_url != '' }}
+        env:
+          STRATA_JRE_LIBS: ${{ inputs.jre_libs || 'both' }}
         run: |
           curl -fsSL -o /tmp/jre.tar.xz "${{ inputs.jre_url }}"
           ls -lh /tmp/jre.tar.xz
