@@ -147,6 +147,29 @@ Pojav 的 `JREUtils.java` 里顺序是：
 | **S2 现成优先**：先从 Pojav APK 抽出 `jre-21` 两段包，M2.0/M2.1 直接对着它做，自建排到 M2.2 | 今天就能推进引导链路，还能顺带验 1.21 | 别人的构建、16 KB 未知、体积没裁（+100 MB） | 如果 M2 想马上看到 `JNI_CreateJavaVM` 跑起来 |
 | **S3 混合**：S1 的 CI 立刻起（后台跑），同时按 S2 抽包做引导 | 两条都不耽误 | 我要多写一个两段式解包路径 | 工程上最省时间，但要多维护一条临时路径 |
 
+## 6.6 16 KB 对齐的实测坑（2026-12-05）
+
+第一轮 jre21 构建：**编译成功**，但 CI 的「Verify 16 KB page alignment」全红——
+`lib/libnet.so`、`libio`、`libprefs`、`librmi`、`libsctp`、`libsyslookup`、`libverify`、`libzip`、
+`lib/server/libjsig.so`、`lib/server/libjvm.so` 的每个 `LOAD` 段都是 `0x1000`。
+
+根因不是链接器不支持，而是**参数在半路被清空了**：
+
+- 我们原本用 workflow 的 `env: LDFLAGS=-Wl,-z,max-page-size=16384` 注入。
+- `setdevkitpath.sh:76` 有一句 `export LDFLAGS=""`，把注入值抹掉。
+- `6_buildjdk.sh:54` 只做 `export LDFLAGS+=" -L$PWD/dummy_libs -Wl,--undefined-version"`，
+  configure 时用 `--with-extra-ldflags="$LDFLAGS"`（`6_buildjdk.sh:111`）。
+  于是 max-page-size 从未到达链接器。
+
+修法（两处，双保险）：
+
+1. `6_buildjdk.sh:54` 直接把 `-Wl,-z,max-page-size=16384` 并进 append，不依赖外部 env。
+2. `android-wrapped-clang` / `android-wrapped-clang++` 里检测到 `-shared` 时再补一次同样的参数，
+   防止 OpenJDK 某条链接路径不走 `EXTRA_LDFLAGS`。
+
+顺带记下：`setdevkitpath.sh` 里 `CPPFLAGS` 也是先设后清（`CPPFLAGS=""`），说明这套脚本默认
+"所有编译参数都在脚本内部拼"，外部 env 注入这条路对它不可靠。
+
 ## 7. 风险
 
 - **HotSpot 与 ART 抢信号**：`libjsig` 先加载 + `-XX:-ImplicitNullChecks` 兜底（ADR-0012 已定），但要在设备上真的跑一次 NPE/StackOverflow 才算验证过。
