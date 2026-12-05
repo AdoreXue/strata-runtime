@@ -12,15 +12,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # setup-android's interactive license step fails on current runner images,
-      # so the NDK is fetched straight from dl.google.com. cargo-ndk only needs the NDK.
-      - name: install ndk r27c
+      # setup-android's interactive license step fails on current runner images, so the
+      # NDK is taken from the preinstalled toolchain, falling back to a direct download.
+      - name: prepare ndk
         run: |
-          curl -fsSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
-          unzip -q /tmp/ndk.zip -d "$HOME/android-ndk"
-          echo "ANDROID_NDK_HOME=$HOME/android-ndk/android-ndk-r27c" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_ROOT=$HOME/android-ndk/android-ndk-r27c" >> "$GITHUB_ENV"
-          "$HOME/android-ndk/android-ndk-r27c/ndk-build" --version || true
+          NDK="${ANDROID_NDK_HOME:-}"
+          [ -z "$NDK" ] && NDK="${ANDROID_NDK:-}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            echo "no preinstalled NDK, downloading r27c"
+            curl -fsSL -o /tmp/ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
+            unzip -q /tmp/ndk.zip -d "$HOME/android-ndk"
+            NDK="$HOME/android-ndk/android-ndk-r27c"
+          fi
+          echo "using ndk: $NDK"
+          cat "$NDK/source.properties" || true
+          echo "ANDROID_NDK_HOME=$NDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$NDK" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -29,7 +36,7 @@ jobs:
 
       - name: build libstrata.so
         run: |
-          cargo ndk -t arm64-v8a -p 29 -o out/jniLibs build --release
+          cargo ndk -t arm64-v8a --platform 29 -o out/jniLibs build --release
           echo "--- exported symbols ---"
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only out/jniLibs/arm64-v8a/libstrata.so | grep -E "Java_|stratum_" | head -40
           ls -lh out/jniLibs/arm64-v8a/
