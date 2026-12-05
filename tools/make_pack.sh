@@ -16,6 +16,9 @@ out="${4:?out dir required}"
 
 [ -e "$src" ] || { echo "no such source: $src" >&2; exit 1; }
 mkdir -p "$out/$kind"
+# The zip step runs with cwd parked at the pack root, so an absolute output path
+# is mandatory (relative paths silently resolve into the temp tree).
+out="$(cd "$out" && pwd)"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -35,6 +38,31 @@ case "$kind" in
     if [ ! -f "$root/lib/server/libjvm.so" ] && [ ! -f "$root/lib/client/libjvm.so" ] && [ ! -f "$root/lib/libjvm.so" ]; then
       echo "::error::pack does not look like a JRE (libjvm.so missing): $src" >&2
       exit 1
+    fi
+
+    # Shared objects belong in jniLibs so the linker can map them straight out of
+    # the APK (ADR-0012 §3); everything else stays in the asset pack. The default
+    # keeps them in both places so a device test can exercise either layout.
+    mode="${STRATA_JRE_LIBS:-both}"
+    case "$mode" in
+      both|jni|assets) ;;
+      *) echo "::error::STRATA_JRE_LIBS must be both|jni|assets" >&2; exit 1 ;;
+    esac
+    if [ "$mode" != "assets" ]; then
+      mkdir -p "$out/jniLibs/arm64-v8a"
+      ( cd "$root" && find . -type f -name '*.so' -printf '%P\n' ) > "$work/libs"
+      while IFS= read -r rel; do
+        base="$(basename "$rel")"
+        if [ -e "$out/jniLibs/arm64-v8a/$base" ]; then
+          echo "::error::two JRE libraries share the basename $base" >&2
+          exit 1
+        fi
+        cp "$root/$rel" "$out/jniLibs/arm64-v8a/$base"
+        if [ "$mode" = "jni" ]; then
+          rm -f "$root/$rel"
+        fi
+      done < "$work/libs"
+      echo "jniLibs: $(wc -l < "$work/libs") shared objects, $(cat "$out/jniLibs/arm64-v8a/"*.so 2>/dev/null | wc -c) bytes total"
     fi
     ;;
   classes)

@@ -140,7 +140,15 @@ jobs:
           curl -fsSL -o /tmp/jre.tar.xz "${{ inputs.jre_url }}"
           ls -lh /tmp/jre.tar.xz
           ./tools/make_pack.sh jre /tmp/jre.tar.xz "${{ inputs.jre_version }}" app/src/main/assets
+          # make_pack puts the JRE's .so files under <out>/jniLibs; they must land in
+          # app/src/main/jniLibs, not inside assets.
+          if [ -d app/src/main/assets/jniLibs ]; then
+            mkdir -p app/src/main/jniLibs/arm64-v8a
+            cp app/src/main/assets/jniLibs/arm64-v8a/*.so app/src/main/jniLibs/arm64-v8a/
+            rm -rf app/src/main/assets/jniLibs
+          fi
           find app/src/main/assets -name 'pack.zip' -printf '%p %s bytes\n'
+          ls -l app/src/main/jniLibs/arm64-v8a/ | head -30
 
       - name: assembleDebug
         run: gradle :app:assembleDebug --no-daemon --stacktrace --warning-mode=summary
