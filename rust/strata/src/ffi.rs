@@ -96,7 +96,7 @@ extern "C" {
     // Embedded JVM (ADR-0012)
     pub fn stratum_jvm_boot(cfg: *const JvmConfig) -> i32;
     pub fn stratum_jvm_run_main(main_class: *const c_char) -> i32;
-    pub fn stratum_jvm_info(out_info: *mut JvmInfo) -> i32;
+    pub fn stratum_jvm_get_info(out_info: *mut JvmInfo) -> i32;
     pub fn stratum_jvm_shutdown() -> i32;
 
     // JNI bridge: JNI entry points live in the JNIEnv function table, which is not

@@ -155,7 +155,8 @@ stratum_status stratum_jvm_boot(const stratum_jvm_config* cfg);
 /* Runs <main_class>.main(String[]) and blocks until it returns. The class path
  * is the one passed to stratum_jvm_boot. */
 stratum_status stratum_jvm_run_main(const char* main_class);
-stratum_status stratum_jvm_info(stratum_jvm_info* out_info);
+/* Named *_get_info because stratum_jvm_info is the result struct. */
+stratum_status stratum_jvm_get_info(stratum_jvm_info* out_info);
 /* Destroys the VM. The JRE libraries stay mapped: HotSpot cannot be dlclosed. */
 stratum_status stratum_jvm_shutdown(void);
 

@@ -444,7 +444,7 @@ stratum_status stratum_jvm_run_main(const char* main_class) {
     return stratum::jvm_run_main(main_class);
 }
 
-stratum_status stratum_jvm_info(stratum_jvm_info* out_info) {
+stratum_status stratum_jvm_get_info(stratum_jvm_info* out_info) {
     return stratum::jvm_fill_info(out_info);
 }
 

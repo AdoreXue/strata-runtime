@@ -434,7 +434,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeJvmInfo(
             java_home: [0 as c_char; 512],
             libjvm_path: [0 as c_char; 512],
         };
-        let status = stratum_jvm_info(&mut info);
+        let status = stratum_jvm_get_info(&mut info);
         if status != OK {
             return return_string(env, &format!("jvm: {}", status_name(status)));
         }
