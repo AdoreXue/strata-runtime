@@ -40,6 +40,15 @@
 - 最小 Java 测试程序（建窗、清屏、poll、swap）跑通
 - GLFW 3.3 ABI 兼容层（窗口、事件、鼠标、键盘、剪贴板）
 
+**已落地（M2 进行中）**
+- 引导核心 `core/src/jvm.cpp`：两级定位（裸名 `dlopen("libjvm.so")` 优先，`<jre>/lib/[<arch>/]{server,client}/libjvm.so` 兜底），`libjsig` 先载、`libjli` 次之、`libjvm` 最后，`JNI_CreateJavaVM` 严格来自我们自己的库。
+- 参数注入：`java.home` / `java.class.path` / `java.io.tmpdir` / `user.home` / `os.name=Linux` / `headless` / `-XX:-UsePerfData` / `-Xmx`-`Xms`-`ActiveProcessorCount`，option 字符串有稳定存储活过 VM 生命周期。
+- 资产包：`tools/make_pack.sh` 产出 `<out>/{jre,classes}/{pack.zip,pack.sha256,version.txt}`，JRE 的 `.so` 同时进 jniLibs（`STRATA_JRE_LIBS=both|jni|assets`）。
+- 安装器 `JreInstaller`：`java.util.zip` 流式解压 + 目录穿越校验 + 版本戳最后写；`ensure()` 与 `ensureClasses()` 共用同一套逻辑。
+- 自检程序 `tools/probe/Probe.java`：打印版本/路径/核数/堆上限，故意触发被捕获的 NPE 验证信号链，结果写 `files/probe.txt`。
+- 应用侧按钮：boot embedded jvm / run probe main，probe 报告直接显示在界面上。
+- JRE 构建：fork 的 `strata-jre-aarch64` 工作流按钉定的 jdk21u tag 构建，`readelf` 断言 `PT_LOAD` 对齐 `0x4000`，产物同时上传 artifact 与 rolling release 资产。
+
 **验收**
 1. 测试程序退出码 0，打印 GL 版本 3.3。
 2. 连跑 20 次无内存增长（RSS 稳定）。
