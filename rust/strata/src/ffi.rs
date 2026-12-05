@@ -45,11 +45,10 @@ extern "C" {
     pub fn stratum_frame_loop_start(h: u64, target_fps: i32) -> i32;
     pub fn stratum_frame_loop_stop() -> i32;
 
-    // JNI (resolved at load time from the runtime's own exported symbols)
-    pub fn GetStringUTFChars(env: JniEnv, s: JObject, is_copy: *mut u8) -> *const c_char;
-    pub fn ReleaseStringUTFChars(env: JniEnv, s: JObject, chars: *const c_char);
-    pub fn NewStringUTF(env: JniEnv, bytes: *const c_char) -> JObject;
-
-    // NDK
-    pub fn ANativeWindow_fromSurface(env: JniEnv, surface: JObject) -> *mut c_void;
+    // JNI bridge: JNI entry points live in the JNIEnv function table, which is not
+    // linkable from Rust, so the C++ core exposes them as flat C functions.
+    pub fn strata_jni_utf_chars(env: JniEnv, s: JObject, is_copy: *mut u8) -> *const c_char;
+    pub fn strata_jni_release_utf(env: JniEnv, s: JObject, chars: *const c_char);
+    pub fn strata_jni_new_utf(env: JniEnv, text: *const c_char) -> JObject;
+    pub fn strata_jni_native_window_from_surface(env: JniEnv, surface: JObject) -> *mut c_void;
 }

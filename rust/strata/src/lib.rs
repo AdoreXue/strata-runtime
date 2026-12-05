@@ -8,6 +8,7 @@ mod ffi;
 
 use core::ffi::{c_char, c_void, CStr};
 use std::ffi::CString;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ffi::*;
 
@@ -29,12 +30,12 @@ unsafe fn read_jstring(env: JniEnv, value: JObject) -> String {
     if value.is_null() {
         return String::new();
     }
-    let chars = GetStringUTFChars(env, value, core::ptr::null_mut());
+    let chars = strata_jni_utf_chars(env, value, core::ptr::null_mut());
     if chars.is_null() {
         return String::new();
     }
     let out = CStr::from_ptr(chars).to_string_lossy().into_owned();
-    ReleaseStringUTFChars(env, value, chars);
+    strata_jni_release_utf(env, value, chars);
     out
 }
 
@@ -44,7 +45,7 @@ fn to_cstring(value: &str) -> CString {
 
 unsafe fn return_string(env: JniEnv, value: &str) -> JObject {
     let text = to_cstring(value);
-    NewStringUTF(env, text.as_ptr())
+    strata_jni_new_utf(env, text.as_ptr())
 }
 
 #[no_mangle]
@@ -159,7 +160,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeAttachSurface(
         if surface.is_null() {
             return -1;
         }
-        let window = ANativeWindow_fromSurface(env, surface);
+        let window = strata_jni_native_window_from_surface(env, surface);
         if window.is_null() {
             log_error("ANativeWindow_fromSurface returned null");
             return -2;
@@ -185,7 +186,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeAttachSurface(
             let _ = stratum_presenter_destroy(handle);
             return status;
         }
-        PRESENTER_HANDLE.store(handle);
+        PRESENTER_HANDLE.store(handle, Ordering::Release);
         OK
     }
 }
@@ -196,7 +197,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeDetachSurface(
     _class: JObject,
 ) {
     unsafe {
-        let handle = PRESENTER_HANDLE.swap(0);
+        let handle = PRESENTER_HANDLE.swap(0, Ordering::AcqRel);
         let _ = stratum_frame_loop_stop();
         if handle != 0 {
             let status = stratum_presenter_destroy(handle);
@@ -216,7 +217,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativePresentOnce(
     _class: JObject,
 ) -> i32 {
     unsafe {
-        let handle = PRESENTER_HANDLE.load();
+        let handle = PRESENTER_HANDLE.load(Ordering::Acquire);
         if handle == 0 {
             return -1;
         }
@@ -225,11 +226,12 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativePresentOnce(
 }
 
 extern "C" {
+    // libandroid.so exports these directly.
     fn ANativeWindow_release(window: *mut c_void);
     fn __android_log_write(prio: i32, tag: *const c_char, text: *const c_char) -> i32;
 }
 
-static PRESENTER_HANDLE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PRESENTER_HANDLE: AtomicU64 = AtomicU64::new(0);
 
 fn log_error(message: &str) {
     let text = to_cstring(message);

@@ -8,6 +8,7 @@
 #endif
 
 namespace stratum {
+#if !defined(__ANDROID__)
 namespace {
 
 const char* level_name(stratum_log_level level) {
@@ -28,6 +29,7 @@ const char* level_name(stratum_log_level level) {
 }
 
 }  // namespace
+#endif  // !__ANDROID__
 
 void log_write(stratum_log_level level, const char* fmt, ...) {
     char buffer[1024];
