@@ -2,7 +2,7 @@
 
 - 状态：已接受
 - 日期：2026-12-05
-- 修订：2026-12-05 第二版，补 JNI Invocation 前提、路径注入清单、页大小要求（对应技术栈评审 B-6 与事实修正 2）
+- 修订：2026-12-05 第三版，补两套库布局（jniLibs 裸名 / 解压绝对路径）、JDK 版本先 21 的事实、资产包格式
 
 ## 背景
 
@@ -12,20 +12,18 @@ JRE 必须随包提供（离线可用）。而 Android 10+ 对 targetSdk ≥29 �
 
 ### 1. 分层放置
 
-- **native 部分进 jniLibs**：`libjvm.so`、`libjava.so`、`libverify.so`、`libnet.so`、`libnio.so`、`libzip.so` 等保持**原名**直接放进 `jniLibs/arm64-v8a/`，由系统安装/映射到 nativeLibraryDir 语境内。
+JRE 分两类内容，**它们的落地位置不同**：
+
+- **native 部分**（`libjvm.so`、`libjava.so`、`libverify.so`、`libnet.so`、`libnio.so`、`libzip.so`、`libjli.so`、`libjsig.so` 等）进 `jniLibs/arm64-v8a/`，保持**原名**。
   - 保留原名是因为 libjvm 的 `DT_NEEDED` 依赖 libjava/libverify 等同名库，改名就要 patchelf 改整条 SONAME 链，收益不抵成本。
   - 只放运行时真正需要的库，裁剪调试库与不需要的 provider。
-- **数据部分进 assets**：`lib/modules`、`lib/*.jar`、`conf/`、`release` 打包为 `assets/jre/…`，首次启动解压到 `files/jre/`，校验 sha256 后再用。
-- **版本**：首版 JDK 17（MC 1.20.1）；JDK 21 作为第二个 assets 目录并存，按目标版本选。
+- **数据部分**（`lib/modules`、`lib/*.jar`、`conf/`、`release`）以资产包 `assets/jre/pack.zip` 形式随包，首次启动解压到 `files/jre/`，校验 sha256 后写入版本戳。
+  - 用 zip 而不是 tar.xz：`java.util.zip` 能直接 inflate，不需要额外的 native xz 依赖，安装器 `JreInstaller` 是纯 Java。
+  - 目录穿越用 `getCanonicalPath().startsWith(target)` 拦截；版本戳**最后写**，进程被杀不会留下半成品被当成可用。
 
 ### 2. JNI Invocation 的前提：必须来自我们自己的 libjvm.so
 
-**不能**从系统拿 `JNI_CreateJavaVM`（`libandroid_runtime.so` 里那份是给系统进程用的，应用层调用必失败）。正确做法：
-
-```c
-void* jvm = dlopen("libjvm.so", RTLD_NOW | RTLD_LOCAL);     // 裸名，不是绝对路径，见第 3 节
-auto create = (jint (*)(JavaVM**, void**, void*))dlsym(jvm, "JNI_CreateJavaVM");
-```
+**不能**从系统拿 `JNI_CreateJavaVM`（`libandroid_runtime.so` 里那份是给系统进程用的，应用层调用必失败）。正确做法是从自带的 libjvm.so 里 `dlsym("JNI_CreateJavaVM")`。
 
 因此必须自带一个**为 bionic 打过补丁的 aarch64 OpenJDK 构建**（Pojav 的 openjdk-build-multiarch 路线）。这是本项目最大的单项工程量，不是「拿个 Linux aarch64 JDK 塞进去」就能跑：
 
@@ -33,18 +31,20 @@ auto create = (jint (*)(JavaVM**, void**, void*))dlsym(jvm, "JNI_CreateJavaVM");
 - HotSpot 的 signal handler 与 ART 的 handler 会抢 `SIGSEGV` / `SIGBUS`；
 - `libjvm` 依赖的 `libstdc++` 必须静态链接或自带。
 
-### 3. 加载路径：裸名 dlopen，不预设绝对路径
+### 3. 加载路径：裸名优先，绝对路径兜底
 
-本项目 `extractNativeLibs=false`（见下），此时 nativeLibraryDir 目录是空的，`dlopen("/data/app/…/lib/arm64/libjvm.so")` 会失败。两个方向：
+两套布局同时支持，核心按顺序尝试，**先裸名**：
 
-- **(默认) 裸名 `dlopen("libjvm.so", …)`**：由 linker 的 app 命名空间从 APK 内直接映射未压缩的库。前提是所有 JRE 库都真的在 `lib/arm64-v8a/` 下、且未压缩打包。
-- **(兜底) `extractNativeLibs=true`**：安装时把库解压到 nativeLibraryDir，可绝对路径加载，代价是安装体积翻倍（JRE 45~60MB → 再加一份）。
+- **(优先) 裸名 `dlopen("libjvm.so")`**：库在 jniLibs 里，由 linker 的 app 命名空间从 APK 内直接映射。这也是唯一在 targetSdk ≥29 的 W^X 限制下稳妥的路径——映射来源是 APK 本身，不是可写目录。
+- **(兜底) 绝对路径 `<jre>/lib/[<arch>/]{server,client}/libjvm.so`**：整包解压到 `files/jre/` 的布局。老设备/老包装方式仍能用；某些 ROM 上如果裸名失败，这条路还能救。
 
-先用默认路径实现，并在 M1 用一条断言验证（见验证方式）；验证失败就切兜底，切换只是 `AndroidManifest` 的一个属性 + 构建脚本的一个开关，不影响其它设计。
+实现见 `core/src/jvm.cpp`：`jvm_locate()` 走绝对路径，失败再 `jvm_locate_bare()` 裸名；裸名成功时保留已得到的 handle，绝不二次 dlopen（否则 HotSpot 会有两份自身状态）。`libjsig` / `libjli` 同样两套：绝对路径存在就用，否则裸名。
+
+`extractNativeLibs` 保持 `false`；只有当裸名路线在真机上被证伪，才切 `true`（代价是安装体积翻倍），切换不改变上面任何设计。
 
 ### 4. 页大小：必须支持 16KB
 
-Android 15 起存在 16KB 页大小的设备，未适配的 native 库在那些设备上**直接加载失败**。JRE 的库必须用 `-Wl,-z,max-page-size=16384` 构建（NDK r27 需要显式开，r28 起是默认），且所有 `.so` 的 `PT_LOAD` 对齐都要满足。这件事在构建期一次性做完，不能留到运行期探测。
+Android 15 起存在 16KB 页大小的设备，未适配的 native 库在那些设备上**直接加载失败**。JRE 的库必须用 `-Wl,-z,max-page-size=16384` 构建（NDK r27 需要显式开，r28 起是默认），且所有 `.so` 的 `PT_LOAD` 对齐都要满足。这件事在构建期一次性做完（CI 里 `readelf -lW` 断言 `Align == 0x4000`），不能留到运行期探测。
 
 ### 5. 启动参数：显式注入一切路径
 
@@ -72,6 +72,15 @@ HotSpot 与 ART 都要接管 `SIGSEGV` / `SIGBUS` / `SIGFPE`：
 - 兜底：`-XX:-ImplicitNullChecks`，减少依赖 SIGSEGV 做空指针检测的次数；
 - 两者都上，不二选一。崩溃时日志必须能区分「JVM 捕获的 Java 异常」与「进程级崩溃」。
 
+### 7. JDK 版本：首版 21，17 单独排期
+
+自建 CI 用的 Android 补丁集（`patches/jre_17/android/*`）实测**是照 JDK 21 写的**：
+
+- `2_fix_os_linux.diff` 要求 `get_temp_directory()` 紧跟 `// check if addr is inside libjvm.so`，且文件里已有 `os::Linux::dll_path(void* lib)`；
+- jdk21u 的 `jdk-21.0.1+12` 两个上下文都命中；17u 从 jdk-17+35 到 17.0.10+7 **没有一个是匹配的**（17.0.5 起才有 dll_path，但 get_temp_directory 后面隔着 `file_exists()`）。
+
+因此首版随包的是 **JRE 21**（MC 1.20.1 在 21 上可跑），17 的补丁适配单独排期，不挡主线。两者共用同一套加载逻辑，切换只是换一个 assets 目录。
+
 ## 后果
 
 - 正面：无需网络、无需把可执行文件放数据目录，符合平台限制。
@@ -79,19 +88,19 @@ HotSpot 与 ART 都要接管 `SIGSEGV` / `SIGBUS` / `SIGFPE`：
 - 负面：APK 体积 +45~60MB（取决于裁剪）；两个 JDK 并存再加一份。
 - 负面：GPLv2+CE 的分发义务——必须提供对应源码的获取途径（README 附构建脚本与上游链接）。
 - 负面：自带 OpenJDK 构建是长期维护负担（每次 JDK 升级都要重新打 bionic 补丁）。
-- 负面：裸名 dlopen 依赖「库确实未压缩地进了 APK」，一旦打包配置被改动会静默退化。
+- 负面：两套布局都要维护，裸名路线依赖「库确实未压缩地进了 APK」，一旦打包配置被改动会静默退回到解压路线，日志里必须有明确一行说明走的是哪条。
 
 ## 替代方案与被否原因
 
-- **解压到数据目录再 dlopen libjvm**：targetSdk 29 下不可靠（W^X + SELinux）。否决。
+- **整包解压到数据目录再 dlopen libjvm**：targetSdk 29 下 W^X 可能直接拒载。否决为主路线，仅作兜底。
 - **用系统自带的 ART 直接跑 .class**：不是 HotSpot，JIT/内联行为完全不同，性能与兼容性都不可接受。否决。
 - **从 libandroid_runtime.so 拿 JNI_CreateJavaVM**：系统进程专用，应用层必失败。否决。
 - **首次启动下载 JRE**：用户明确选了离线可用。否决。
 
 ## 验证方式
 
-- **加载路径断言**：启动日志打印 java.home、JVM 版本、libjvm 的实际映射路径（读 `/proc/self/maps` 里 libjvm 的行），断言来自 `base.apk` 而不是数据目录。
-- **兜底开关可测**：把 `extractNativeLibs` 切到 true 再跑同一套断言，确认两条路都能起来（防止将来被迫切换时才发现不通）。
+- **加载路径断言**：启动日志打印 java.home、JVM 版本、libjvm 的实际映射路径（读 `/proc/self/maps` 里 libjvm 的行），断言来自 `base.apk` 而不是数据目录；同时打印走的是裸名还是解压布局。
+- **两条路都可测**：把同一份 JRE 分别以 jniLibs 与解压两种方式布好，确认两条路都能起来（防止将来被迫切换时才发现不通）。
 - **页大小检查**：构建产物用 `readelf -l` 断言 `LOAD` 段对齐为 `0x4000`。
-- **信号测试**：跑一段故意触发 NullPointerException 和 StackOverflowError 的 Java 代码，断言进程存活、有 Java 栈、不是 signal 11 崩溃。
+- **信号测试**：跑一段故意触发 NullPointerException 的 Java 代码（`tools/probe/Probe.java`），断言进程存活、有 Java 栈、不是 signal 11 崩溃。
 - **解压耗时**：首次启动解压耗时与空间占用记录；二次启动不重复解压（版本戳比对）。
