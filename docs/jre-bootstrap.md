@@ -7,23 +7,58 @@
 ## 1. 结论
 
 1. **不能**用任何 Linux aarch64 JDK（glibc）。必须是给 bionic 打过补丁的构建，换页大小/信号/locale/jspawnhelper 等差异都在这一层。
-2. 现成可用的 bionic 构建**只有 Pojav 那一条线**：最新 jre17 资产停在 **2022-08-17**，没有 jre21 的发布产物。
-3. 因此路线是：**M2 先用 Pojav jre17 产物把引导链路跑通（今天就能拿到 20.1 MiB 的 tarball），同时 fork 它的构建仓在自家 CI 出我们自己的 jre17 + jre21**。两者产物布局一致，切换只换 assets 里的一个目录。
-4. 我们自建的唯一硬理由不是性能，是 **16 KB 页**：2022 年的构建按 4 KB 对齐，在 16 KB 页设备上直接加载失败（Android 15 起已有这类设备，Play 也要求 16 KB 支持）。这一条在构建期才能解决，改不了运行期。
+2. **Pojav 的 GitHub release 资产不能按名字信**。实测 `jre17-ca01427` 的 `jre17-arm64-20220817-release.tar.xz`（20.1 MiB，名字里写着 arm64）根本**不是 Android 版**：解包后所有原生库都叫 `.dylib`，`lib/server/libjvm.dylib` 的 Mach-O 头是 `0xcffaedfe`、`LC_BUILD_VERSION platform=2`，即 **iOS**。它对我们毫无用处。同一发布线**也没有任何 jre21 产物**。
+3. 因此路线改成：**M2.0 用一份核实为 ELF 的既有产物打通引导链路，M2.2 换成我们自建的 jre17 + jre21**。既有产物有两个来源，都还没核实完：2021-10-02 那个 tag 的 `jre17-arm64-20210825`（36.3 MiB，正在下载核实），或 Pojav 自己的 APK（147.0 MiB，JRE 是打进包里的）。
+4. 自建的硬理由有两条，任何一条都足以否掉"直接用现成产物"：
+   - **16 KB 页**：老构建按 4 KB 对齐，在 16 KB 页设备上 `dlopen` 直接失败（Android 15 起已有这类设备，Play 要求 16 KB 支持）。构建期才能解决。
+   - **来源不可靠**：见第 2 条。我们不能把一个连目标平台都没标注清楚的二进制塞进发行版。
 
 ## 2. 候选与实测
 
 | 候选 | 版本 | 体积 | 能用吗 | 判定 |
 |---|---|---|---|---|
-| Pojav android-openjdk-build-multiarch | jre17-ca01427，2022-08-17 | tar.xz 21.1 MB（20.1 MiB） | bionic，aarch64，可直接跑 | **M2 起步用它** |
+| Pojav android-openjdk-build-multiarch | jre17-ca01427，2022-08-17 | tar.xz 20.1 MiB | **不是 Android**：Mach-O `platform=2`（iOS），全是 `.dylib` | **作废** |
 | 同上 | jre8-40df388，2022-08-11 | tar.xz 26.2 MiB | 只服务 1.7 以下 | 不需要 |
-| 同上 | jre17-ec28559，2021-10-02 | tar.xz 36.3 MiB | 更老的构建 | 不用 |
+| 同上 | jre17-ec28559，2021-10-02 | tar.xz 36.3 MiB | 疑似真正的 Android 构建，待核 | **M2.0 候选** |
+| PojavLauncher APK | gladiolus，2025-01-17 | apk 147.0 MiB（JRE 在内） | 现代 Android JRE 确实在包里 | **M2.0 候选（兜底）** |
 | 同上 jre21 | — | — | **没有发布产物**，只有 buildjre17-21 分支的构建脚本 | 自建 |
 | Termux openjdk-21 | 21.0.13.1（2026-11-18） | deb 106 MB（含 JDK 工具） | bionic + clang，server VM 可用 | 不嵌入：路径烘焙到 /data/data/com.termux/files/usr，且依赖 libandroid-shmem / libandroid-spawn / libiconv |
 | Azul Zulu / Amazon Corretto | — | — | 无 Android 目标 | 排除 |
 | OpenJDK Mobile 官方项目 | — | — | 无持续发布 | 排除 |
 
 Pojav 构建仓的事实：四个架构矩阵（aarch32/aarch64/x86/x86_64），跑在 ubuntu-22.04 runner，脚本链是 `1_ci_build_arch_*.sh` → `2_ci_build_global.sh` → `3_getlibs.sh` → `4_buildlibs.sh` → `5_clonejdk.sh` → `6_buildjdk.sh` → `7_removejdkdebuginfo.sh` → `8_tarjdk.sh` → `9_repackjre.sh`，补丁在 `patches/`，可用 `BUILD_FREETYPE_VERSION`、`JDK_DEBUG_LEVEL`、`JVM_VARIANTS`（client/server）等变量裁剪。**fork 就能跑**，这是我们把 jre21 拿到的现实路径。
+
+### 2.1 实测：那个 20.1 MiB 的 "arm64" 资产是 iOS 构建
+
+下载并解开 `jre17-arm64-20220817-release.tar.xz`（21 057 916 B），结果：
+
+| 检查项 | 实测值 |
+|---|---|
+| 成员数 / 解压后 | 310 个 / 101.3 MiB，无顶层目录（直接 `bin/` `conf/` `legal/` `lib/` `release`） |
+| 原生库文件名 | `lib/libjli.dylib`、`lib/libjava.dylib`、`lib/server/libjvm.dylib`、`bin/java` |
+| 文件头 magic | `0xcffaedfe`（MH_MAGIC_64 小端） |
+| Mach-O filetype | 6（MH_DYLIB） |
+| `LC_BUILD_VERSION` | platform = **2（iOS）** |
+
+结论：这是 iOS 产物，Android 上连 `dlopen` 都进不去。**教训**：这份发布线的资产名字里不写平台（jre8 那批才带 `-ios` 后缀），任何二进制在用之前必须验 `ELF\x7fELF` / `e_machine=EM_AARCH64`，不能看名字。
+
+### 2.2 Pojav 的 APK 里确实躺着 Android 版 JRE 21（实测中央目录）
+
+用 HTTP Range 只读了 `PojavLauncher.apk`（154 187 535 B）的尾部中央目录（1014 个条目），确认它把运行时当成 zip 条目打包：
+
+| 条目 | 压缩后 | 解压后 |
+|---|---|---|
+| `assets/components/jre-21/bin-arm64.tar.xz` | 5 399 593 | 5 397 948 |
+| `assets/components/jre-21/universal.tar.xz` | 23 523 014 | 23 515 864 |
+| `assets/components/jre-new/bin-arm64.tar.xz` + `universal.tar.xz` | 5 010 409 + 21 896 780 | — |
+| `assets/components/jre/bin-arm64.tar.xz` + `universal.tar.xz` | 4 349 093 + 9 542 389 | — |
+
+`jre-21` 与 `jre-new` 的 `version` 文件内容都是 `655141c7aed79be8db0a7227faa90e88b3b7e021`（构建仓的 commit，不是 JDK 版本号）。
+
+含义：
+- **Android aarch64 的 JRE 21 确实存在现成二进制**，体积 29 MB 压缩 / 解压后大约 100 MB。
+- 它是"bin-<arch> + universal"两段式，和 `jre17-arm64-2022xxx.tar.xz` 的单包结构不一样；我们的提取器要么支持两段拼接，要么只认自己做的单包。
+- 拿它当 M2.0 起步物是可行的（还能直接验证 1.21 目标），但**来源是别人的构建**，16 KB 对齐未知，且分发时要交代出处。
 
 ## 3. 引导时序（照 Pojav 实测，逐条可核对）
 
@@ -71,7 +106,7 @@ Pojav 的 `JREUtils.java` 里顺序是：
 
 | 项 | 估 |
 |---|---|
-| jre17 tar.xz（上游产物） | 20.1 MiB |
+| jre17 tar.xz（上游产物，Android 版待核） | 36.3 MiB（2021 版）/ 21.1 MiB（已作废的 iOS 版） |
 | 解压后 | 待实测（含 `lib/modules`，通常 60–90 MB） |
 | 进 APK 的 native 部分（不压缩映射） | 直接吃 APK 体积，估算 +40 MB 起 |
 | 数据部分（modules/jars/conf）放 assets | 压缩后约 15–20 MB |
@@ -80,7 +115,7 @@ Pojav 的 `JREUtils.java` 里顺序是：
 
 ## 6. 里程碑与验收
 
-**M2.0 引导链路（用 Pojav jre17 产物）**
+**M2.0 引导链路（用一份核实为 ELF 的既有产物，仅作引导链路验证）**
 - 目标：`stratum_jvm_boot()` 起 JVM，跑一个 `System.out.println` + `System.getProperty("java.version")` 的 `Main`，日志里能看到 JVM 版本与 `java.home`。
 - 验收：手机上一键启动，日志出现 `java.version=17.x`；`/proc/self/maps` 里 `libjvm.so` 的映射路径来自 `base.apk`（ADR-0012 的加载路径断言）；进程无 signal 11。
 
@@ -91,6 +126,14 @@ Pojav 的 `JREUtils.java` 里顺序是：
 **M2.2 自建 JRE（16 KB 对齐 + jlink 裁剪）**
 - fork `android-openjdk-build-multiarch` 的 `buildjre17-21` 分支进我们仓库，CI 出 `jre17`/`jre21` aarch64 产物。
 - 验收：`readelf -l` 断言 `LOAD` 对齐 0x4000；跑通 M2.0 的同一套验收；体积记录与 jlink 前后对比。
+
+## 6.5 决策点（需要你选一个）
+
+| 方案 | 拿到什么 | 代价 | 我的建议 |
+|---|---|---|---|
+| **S1 自建优先**：fork `buildjre17-21` 进我们仓，CI 出 jre17+jre21（16 KB、jlink 裁剪），M2.0 期间用 2021 老包临时顶 | 可长期维护、可裁剪、许可干净、16 KB 达标 | 首次要在我们 runner 上调通它的脚本链（我估 1–2 轮 CI，每轮 40–90 分钟） | **推荐**，如果 M2 不急着今天出结果 |
+| **S2 现成优先**：先从 Pojav APK 抽出 `jre-21` 两段包，M2.0/M2.1 直接对着它做，自建排到 M2.2 | 今天就能推进引导链路，还能顺带验 1.21 | 别人的构建、16 KB 未知、体积没裁（+100 MB） | 如果 M2 想马上看到 `JNI_CreateJavaVM` 跑起来 |
+| **S3 混合**：S1 的 CI 立刻起（后台跑），同时按 S2 抽包做引导 | 两条都不耽误 | 我要多写一个两段式解包路径 | 工程上最省时间，但要多维护一条临时路径 |
 
 ## 7. 风险
 
