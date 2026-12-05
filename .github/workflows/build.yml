@@ -160,6 +160,16 @@ jobs:
           fi
           find app/src/main/assets -name 'pack.zip' -printf '%p %s bytes\n'
           ls -l app/src/main/jniLibs/arm64-v8a/ | head -30
+          # "jni" layout promises the asset pack carries no shared objects at all;
+          # assert it here so a stray copy cannot slip into a shipped APK.
+          if [ "${STRATA_JRE_LIBS:-both}" = "jni" ]; then
+            if unzip -l app/src/main/assets/jre/pack.zip | grep -q '\.so$'; then
+              echo "::error::jre_libs=jni but assets/jre/pack.zip still contains .so:"
+              unzip -l app/src/main/assets/jre/pack.zip | grep '\.so$'
+              exit 1
+            fi
+            echo "pack.zip contains no shared objects"
+          fi
 
       - name: assembleDebug
         run: gradle :app:assembleDebug --no-daemon --stacktrace --warning-mode=summary

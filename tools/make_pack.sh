@@ -60,6 +60,9 @@ case "$kind" in
           # deduplicated; only genuinely different libraries are an error.
           if cmp -s "$root/$rel" "$out/jniLibs/arm64-v8a/$base"; then
             echo "note: $rel is identical to jniLibs/arm64-v8a/$base, deduplicated"
+            # "jni" layout means no .so anywhere in the asset pack: the deduped
+            # copy has to go too, not just the one that was copied out.
+            if [ "$mode" = "jni" ]; then rm -f "$root/$rel"; fi
             continue
           fi
           echo "::error::two different JRE libraries share the basename $base: $rel" >&2
