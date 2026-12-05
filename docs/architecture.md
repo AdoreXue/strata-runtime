@@ -37,7 +37,7 @@ L0  平台               EGL / GLES / Vulkan / Oboe / ADPF / JNI Invocation
 1. input 线程从事件环取事件，合成 GLFW 事件，写入 guest 可见的队列（native 回调，不跨 Java）。
 2. guest-render 被唤醒：核心帧开始，记录 target 帧时间与上一帧实际耗时（ADPF reportActual）。
 3. guest 调 glfwSwapBuffers() → 兼容层转成 stratum_gfx_present_request()。
-4. 核心帧尾：eglSwapBuffers（唯一 swap 点）、帧计时、arena 双缓冲翻转与重置、掉帧判定。
+4. 核心帧尾：present sink 呈现（唯一呈现点，EGL sink 下即 eglSwapBuffers）、ADPF 上报、帧计时、arena 双缓冲翻转与重置、掉帧判定。
 5. 若 Surface 失效（前后台切换）：未完成的 present 直接丢弃并按帧号对齐，不排队。
 
 ## 边界纪律（可检查）

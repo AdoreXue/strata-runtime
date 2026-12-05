@@ -161,7 +161,7 @@ Pojav 是"GL4ES 或 VirGL 或 ANGLE 三选一"，每一层都是逐调用翻译�
 
 **影响**：上报错误的 target 比不上报更糟——调度器被误导后会出现周期性掉帧。
 
-**建议**：从 `ANativeWindow_getFrameRate` 或 `Display.Mode` 取当前刷新率，刷新率变化时重建或更新 hint session 的 target；把"当前刷新率"打进诊断日志。
+**建议**：NDK **没有** `ANativeWindow_getFrameRate`（已核对 r27c 的 native_window.h，只有 set 系列），所以刷新率只能从 `AChoreographer_registerRefreshRateCallback`（API 30+，回调给 vsyncPeriodNanos）或宿主侧告知拿到；刷新率变化时更新 hint session 的 target 并回写 `ANativeWindow_setFrameRate`；把"当前刷新率"打进诊断日志。
 
 ### B-6（次要）`extractNativeLibs=false` 下 JVM 对自身路径的假设
 

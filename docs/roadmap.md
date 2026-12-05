@@ -18,18 +18,18 @@
 ## M1 呈现闭环（无 JVM）
 
 - 核心持有 EGL + ANativeWindow，帧循环跑起来
-- present 请求 → 帧尾 swap；ADPF 上报（API 31+）
+- present 请求 → 帧尾 present sink 呈现；ADPF 上报与目标帧时间（API 33+，29–32 走固定节奏）
 - 样例插件通过函数表画一个三角形
 
 **验收**
 1. 画面稳定 60/120fps，帧时间日志 p95 达标。
 2. Surface 销毁/重建（前后台 20 次）无崩溃、无泄漏，句柄表回到基线。
-3. 每帧 present 请求数 == eglSwapBuffers 数。
+3. 每帧 present 请求数 == sink 的 present 次数（EGL sink 下即 eglSwapBuffers 数）。
 4. 帧内 JNI 调用计数为 0。
 
 ## M2 JRE 引导与 GLFW 兼容层
 
-- libjvm 从 nativeLibraryDir 加载，JVM 起来，classpath 正确
+- libjvm 以裸名 dlopen 从 APK 内映射（见 ADR-0012），JVM 起来，classpath 正确
 - 最小 Java 测试程序（建窗、清屏、poll、swap）跑通
 - GLFW 3.3 ABI 兼容层（窗口、事件、鼠标、键盘、剪贴板）
 
@@ -38,7 +38,7 @@
 2. 连跑 20 次无内存增长（RSS 稳定）。
 3. 事件从宿主推入到 Java 回调延迟 < 2 帧。
 
-## M3 路径 A：libGL.so.1
+## M3 路径 A：libGL.so（符号兼容直转）
 
 - 从 gl.xml 生成导出表，直转 + 垫片两类
 - GL 冒烟测试（shader/VBO/FBO/贴图/状态查询）

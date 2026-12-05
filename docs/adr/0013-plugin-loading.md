@@ -2,6 +2,7 @@
 
 - 状态：已接受
 - 日期：2026-12-05
+- 修订：2026-12-05 第二版，保留符号集按 present sink 参数化（对应技术栈评审 B-3），补审计实现细节
 
 ## 背景
 
@@ -9,28 +10,91 @@
 
 ## 决策
 
-插件形态：**独立 APK**，内含 arm64-v8a 的 .so 与一份声明式 manifest（JSON，放 assets 或 META-INF）。
+### 1. 形态与清单
 
-加载流程（全部在核心侧，宿主只提供路径字符串）：
-1. 宿主用 PackageManager 拿到插件包的 nativeLibraryDir 与签名证书哈希，交给核心。
-2. 核心校验：路径 realpath 后必须位于 /data/app/ 下且等于该包的 nativeLibraryDir；文件存在；ABI 匹配；sha256 与 manifest 一致；签名哈希与 manifest 一致（debug 构建可放宽）。
-3. dlopen(RTLD_NOW | RTLD_LOCAL)，只允许绝对路径，**禁止**从数据目录加载。
-4. 符号审计：dl_iterate_phdr 读插件动态符号表，若导入 eglSwapBuffers / eglCreateWindowSurface / ANativeWindow_fromSurface / ANativeWindow_acquire 等被核心独占的符号，拒载并给出违反的契约名。
-5. 调 stratum_plugin_query 协商 ABI，校验 manifest 的 required 能力，失败给出明确原因。
+插件是**独立 APK**，内含 arm64-v8a 的 `.so` 与一份声明式 manifest（JSON，放 assets）。manifest 字段（版本化，未知字段必须忽略）：
+
+```json
+{
+  "schema_version": 1,
+  "id": "top.next.strata.gl",
+  "name": "Direct GL",
+  "version": { "major": 1, "minor": 0, "patch": 0 },
+  "abi": { "major": 1, "minor": 0 },
+  "kind": "graphics",
+  "libraries": [ { "path": "libGL.so", "sha256": "…" } ],
+  "capabilities": {
+    "required": ["gl.es3.2", "present.egl"],
+    "optional": ["gl.ext.timer_query", "vulkan.1.2"]
+  },
+  "depends": [],
+  "sink": "egl"
+}
+```
+
+- `sink` 决定第 4 节的保留符号集用哪一套。
+- `capabilities.required` 缺任意一条即拒载（**不是**降级——required 是硬承诺）；`optional` 缺了不拒载，运行期查询返回安全值（ADR-0006）。
+
+### 2. 加载流程（全部在核心侧，宿主只提供路径字符串）
+
+1. 宿主用 PackageManager 拿到插件包的 `nativeLibraryDir` 与签名证书哈希，交给核心。
+2. 核心校验：路径 realpath 后必须位于 `/data/app/` 下且等于该包的 nativeLibraryDir；文件存在；ABI 匹配；sha256 与 manifest 一致；签名哈希与 manifest 一致（debug 构建可放宽）。
+3. `dlopen(RTLD_NOW | RTLD_LOCAL)`，只允许绝对路径，**禁止**从数据目录加载。
+4. 符号审计（第 4 节）。
+5. 调 `stratum_plugin_query` 协商 ABI（ADR-0004 的 size + major/minor/patch 三级协商），失败给出明确原因。
 6. 按依赖 DAG 拓扑排序加载，检测环与版本冲突。
+
+### 3. 为什么必须 RTLD_LOCAL
+
+插件之间不直接解析对方符号（纪律③）。`RTLD_LOCAL` 让插件只能看见 libc 与核心显式提供的符号；跨插件调用必须走核心的版本化函数表。副作用是插件也不能通过 `dlsym(RTLD_DEFAULT, …)` 摸到别人的东西——这正是我们要的。
+
+### 4. 符号审计：按 sink 参数化的保留集
+
+审计目标是「导入（UND）符号」而不是「导出符号」：插件如果 `extern` 声明并调用 `eglSwapBuffers`，它在自己的 `.dynsym` 里就是一条 UND 记录。
+
+**恒禁止（任何 sink）**
+- `ANativeWindow_fromSurface`、`ANativeWindow_acquire`、`ANativeWindow_setBuffersGeometry`
+- `stratum_runtime_shutdown`、任何 `stratum_presenter_*` 内部实现符号
+
+**`sink == "egl"` 时额外禁止**
+- `eglSwapBuffers`、`eglSwapBuffersWithDamageKHR`
+- `eglCreateWindowSurface`、`eglDestroySurface`、`eglCreatePlatformWindowSurface`
+
+**`sink == "vk"` 时额外禁止**
+- `vkQueuePresentKHR`、`vkAcquireNextImageKHR`
+- `vkCreateAndroidSurfaceKHR`、`vkDestroySurfaceKHR`
+
+**允许（只读查询）**：`eglGetCurrentContext`、`eglGetCurrentSurface`、`eglQuerySurface`、`glGetError` 之类的只读状态查询——渲染层需要知道自己画在哪个 target 上。
+
+**实现方式**：`dl_iterate_phdr` 找到该插件对象的 `PT_DYNAMIC`，解析 `DT_SYMTAB` / `DT_STRTAB` / `DT_GNU_HASH`（或 `DT_HASH`）拿到符号数量，遍历 `st_shndx == SHN_UNDEF` 的项，把 `st_name` 解析出的名字与保留集求交集。**注意只读 `.dynsym`**，`.symtab` 在 strip 后的产物里通常不存在。
+
+命中即拒载，错误信息必须点明违反了哪条契约，例如：
+`plugin 'top.next.strata.gl' rejected: imports eglSwapBuffers (violates ADR-0003 present ownership; use stratum_gfx_present_request)`
+
+### 5. 审计的已知盲区（写清楚，不假装严密）
+
+- `dlsym(handle_from_dlopen_of_libEGL, "eglSwapBuffers")` 这类动态查找绕得过静态审计；
+- 自带的同名库（插件包内再塞一份 `libEGL.so`）也可能拿到 swap 能力；
+- 因此审计是「提高门槛 + 明确契约」，不是沙箱。真正的隔离要靠：插件必须签名、来源可追溯、以及呈现路径本身不在插件手里。
 
 ## 后果
 
 - 正面：插件被卸载/升级时，核心只需重新登记哈希，不重启进程。
-- 正面：越权行为在加载期就被拦下，而不是运行时随机崩。
+- 正面：越权在加载期就被拦下，而不是运行时随机崩。
+- 正面：保留集随 sink 变化，路径 B 进来后不需要再改这一篇。
 - 负面：每次插件更新都要重算哈希（宿主侧做，成本可忽略）。
-- 负面：RTLD_LOCAL 下插件之间不能互相解析符号——这正是我们要的，但需要给插件提供「经核心转发」的调用方式。
+- 负面：`RTLD_LOCAL` 下插件不能互通，跨插件调用要核心转发，多一层间接。
+- 负面：审计盲区无法消除（第 5 节）。
 
 ## 替代方案与被否原因
 
-- **插件是 zip/dir 形态**：无法从 nativeLibraryDir 加载，违反平台约束。否决。
+- **插件是 zip/dir 形态**：无法从 nativeLibraryDir 加载，撞 W^X。否决。
 - **插件与核心同进程但用 seccomp 隔离**：Android 上不可用。否决。
+- **只信任签名不做符号审计**：签名只能证明来源，证明不了行为。否决。
+- **把保留符号集写死一份**：路径 B 一进来就得改代码。否决（按 sink 参数化）。
 
 ## 验证方式
 
-- 恶意插件用例集：导入 eglSwapBuffers、哈希不符、ABI 不符、依赖成环、缺 required 能力，五种都必须拒载且进程存活。
+- **恶意插件用例集**（每种都必须拒载且进程存活）：导入 `eglSwapBuffers`、导入 `vkQueuePresentKHR`（sink=vk 场景）、哈希不符、ABI 不符、依赖成环、缺 required 能力。
+- **反向用例**：一个只导入 `eglGetCurrentContext` 的合法插件必须能加载（防止审计过严把正常插件也拦了）。
+- **错误信息断言**：拒载日志里必须出现违反的契约名与建议 API，不能只有「加载失败」。
