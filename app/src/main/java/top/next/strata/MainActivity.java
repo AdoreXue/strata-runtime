@@ -122,12 +122,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             status.setText("runtime not initialized");
             return;
         }
-        String jreDir = new java.io.File(getFilesDir(), "jre").getAbsolutePath();
-        String classPath = new java.io.File(getFilesDir(), "classes").getAbsolutePath();
-        int processors = Runtime.getRuntime().availableProcessors();
-        int rc = NativeBridge.nativeBootJvm(jreDir, classPath, 1024, 256, processors);
-        Log.i(TAG, "bootJvm -> " + rc + " | " + NativeBridge.nativeJvmInfo());
-        status.setText("bootJvm rc=" + rc + "\n" + NativeBridge.nativeJvmInfo());
+        status.setText("extracting bundled jre ...");
+        new Thread(() -> {
+            String message;
+            try {
+                java.io.File jreDir = JreInstaller.ensure(MainActivity.this);
+                String classPath = new java.io.File(getFilesDir(), "classes").getAbsolutePath();
+                int processors = Runtime.getRuntime().availableProcessors();
+                int rc = NativeBridge.nativeBootJvm(
+                        jreDir.getAbsolutePath(), classPath, 1024, 256, processors);
+                String info = NativeBridge.nativeJvmInfo();
+                Log.i(TAG, "bootJvm -> " + rc + " | " + info);
+                message = "bootJvm rc=" + rc + "\n" + info;
+            } catch (java.io.IOException e) {
+                Log.e(TAG, "jre extraction failed", e);
+                message = "jre extraction failed: " + e.getMessage();
+            }
+            String text = message;
+            runOnUiThread(() -> status.setText(text));
+        }, "strata-jre-boot").start();
     }
 
     @Override
