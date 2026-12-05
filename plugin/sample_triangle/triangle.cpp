@@ -183,8 +183,8 @@ stratum_status plugin_draw_frame(void* self, const stratum_frame_info* info) {
     const stratum_status status = state->host->present_request(state->host->host, info->frame_id, 0);
     if (status != STRATUM_OK && status != STRATUM_E_UNSUPPORTED) {
         char message[160] = {};
-        std::snprintf(message, sizeof(message), "present_request(frame %llu) -> %s",
-                      static_cast<unsigned long long>(info->frame_id), stratum_status_name(status));
+        std::snprintf(message, sizeof(message), "present_request(frame %llu) -> %d",
+                      static_cast<unsigned long long>(info->frame_id), static_cast<int>(status));
         log_line(message);
     }
     return STRATUM_OK;

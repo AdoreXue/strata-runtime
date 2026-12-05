@@ -11,6 +11,10 @@
  *   - a plugin never swaps or owns the surface; it calls host->present_request
  *   - a plugin never receives a Java object; all callbacks are native
  *   - a plugin never resolves another plugin's symbols (RTLD_LOCAL)
+ *   - a plugin imports no stratum_* symbol at all: the core exports nothing but
+ *     its JNI entries, so the host function table is the only way in. Errors
+ *     from the API are returned as numeric stratum_status values; a plugin that
+ *     wants names must carry its own table.
  */
 #ifndef STRATA_PLUGIN_H
 #define STRATA_PLUGIN_H
