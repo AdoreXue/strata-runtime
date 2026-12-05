@@ -29,7 +29,7 @@ jobs:
 
       - name: build libstrata.so
         run: |
-          cargo ndk -t arm64-v8a -o out/jniLibs build --release
+          cargo ndk -t arm64-v8a -p 29 -o out/jniLibs build --release
           echo "--- exported symbols ---"
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only out/jniLibs/arm64-v8a/libstrata.so | grep -E "Java_|stratum_" | head -40
           ls -lh out/jniLibs/arm64-v8a/
