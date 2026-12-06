@@ -70,6 +70,12 @@ Android 15 起存在 16KB 页大小的设备，未适配的 native 库在那些�
 
 插件侧同理：插件 APK 自己也要带 `libc++_shared.so`；当前样例插件跟随核心一起从 jniLibs 打包。
 
+### 4c. 资产目录名两侧必须一致：assets/classes，不是 assets/app
+
+`JreInstaller.ensureClasses` 用 `ensurePack(context, assetDir, ...)` 读资产，而 CI 的 `tools/make_pack.sh classes ... app/src/main/assets` 把引导类打进 **`assets/classes/`**。`JreInstaller` 一度写成 `"app"`（历史遗留命名），于是真机点 boot 直接抛 `FileNotFoundException` → UI 显示 `jre extraction failed: app/pack.sha256`。
+
+教训：资产目录名是被两侧共享的隐式契约，必须由 CI 断言钉死。`build.yml` 的 `pack launcher classes` 步骤现在断言 (1) `app/src/main/assets/classes/pack.sha256` 存在，(2) `JreInstaller.java` 里确有 `ensurePack(context, "classes", "classes"`，任一不满足即 `::error::` 失败。JRE 包侧同理固定为 `assets/jre/`。
+
 ### 5. 启动参数：显式注入一切路径
 
 `extractNativeLibs=false` 时不能指望系统给默认值，全部显式给：
