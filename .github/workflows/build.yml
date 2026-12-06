@@ -249,6 +249,14 @@ jobs:
           "$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk \
             | grep -q "versionName='${STRATA_VERSION_NAME}'" \
             || { echo "::error::apk versionName is not ${STRATA_VERSION_NAME}"; exit 1; }
+          # The APK must be signed with the committed app/strata-debug.keystore
+          # (cert SHA-256 below). If a runner falls back to a regenerated debug
+          # key the phone refuses to install it over the previous build.
+          CERTSHA="70BDA29C5AFA5458B1003D71E9C2076B9E156B2735D9633C70738FEC6676ED44"
+          APKSIGNER="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | tail -1)"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk \
+            | grep -qi "$CERTSHA" \
+            || { echo "::error::apk is not signed with the committed strata-debug key"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:

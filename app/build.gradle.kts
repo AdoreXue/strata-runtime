@@ -9,6 +9,12 @@ val versionBase: String = System.getenv("STRATA_VERSION_NAME")
     ?: rootProject.file("VERSION").let { if (it.exists()) it.readText().trim() else "0.0.0-dev" }
 val versionNumber: Int = System.getenv("STRATA_VERSION_CODE")?.toIntOrNull() ?: 1
 
+// A checked-in debug key. AGP otherwise uses ~/.android/debug.keystore, which
+// every CI runner regenerates from scratch — so each build carries a different
+// certificate and the phone rejects an install over the previous one. One fixed
+// keystore keeps every build upgradable in place.
+val strataKeystore = rootProject.file("app/strata-debug.keystore")
+
 android {
     namespace = "top.next.strata"
     compileSdk = 34
@@ -24,13 +30,25 @@ android {
         }
     }
 
+    signingConfigs {
+        create("strataDebug") {
+            storeFile = strataKeystore
+            storePassword = System.getenv("STRATA_KEYSTORE_PASS") ?: "android"
+            keyAlias = System.getenv("STRATA_KEY_ALIAS") ?: "androiddebugkey"
+            keyPassword = System.getenv("STRATA_KEY_PASS") ?: "android"
+        }
+    }
+
     buildTypes {
         debug {
             isMinifyEnabled = false
+            // Stable key so successive builds upgrade over each other on-device.
+            signingConfig = signingConfigs.getByName("strataDebug")
         }
         release {
             isMinifyEnabled = false
             isJniDebuggable = true
+            signingConfig = signingConfigs.getByName("strataDebug")
         }
     }
 

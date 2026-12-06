@@ -24,3 +24,19 @@ Strata 的 APK 版本号由三部分组成，规则固定在 CI 里，不靠人�
 - **手工改 versionCode**：容易忘，忘一次就装不上（`INSTALL_FAILED_VERSION_DOWNGRADE`）。
 - **用提交数**：数字不好读，也不能反映里程碑。
 - **纯 semver `0.2.0-alpha.N`**：里程碑信息丢了，而 M0–M5 的口径是这个项目当前的沟通基础。
+## 签名必须固定（否则 versionCode 再大也装不上）
+
+versionCode 只解决「降级」这一半。Android 覆盖安装还要求**同一个签名证书**。
+AGP 默认用 ~/.android/debug.keystore，而每个 GitHub Actions runner 都是全新环境，
+那份 debug key 每次现生成——于是每次构建的证书指纹都不同，设备会拒绝覆盖安装
+（INSTALL_FAILED_UPDATE_INCOMPATIBLE，界面表现和「版本相同」一样都是装不上）。
+
+修法：把签名 key 提交进仓库 app/strata-debug.keystore（store/key 密码都是 android，
+alias androiddebugkey，仅为开发期 debug 用途），app/build.gradle.kts 的
+signingConfigs.strataDebug 指向它并同时挂到 debug/release 两个 buildType。
+证书 SHA-256 固定为 70BDA29C5AFA5458B1003D71E9C2076B9E156B2735D9633C70738FEC6676ED44；
+CI 的 report apk 步骤会用 apksigner verify --print-certs 断言这个指纹，
+防止哪天 runner 又退回随机 debug key。
+
+注意：固定 key 之前装过的旧包（随机签名）无法被新包覆盖，需要**先卸载旧 Strata 一次**，
+之后所有构建共用一个证书，versionCode 递增即可无缝覆盖。
