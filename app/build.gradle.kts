@@ -2,6 +2,13 @@ plugins {
     id("com.android.application")
 }
 
+// Version rule (docs/versioning.md): the milestone lives in /VERSION, CI
+// appends the short commit to versionName and derives versionCode from the
+// workflow run number. A local build keeps the plain milestone string.
+val versionBase: String = System.getenv("STRATA_VERSION_NAME")
+    ?: rootProject.file("VERSION").let { if (it.exists()) it.readText().trim() else "0.0.0-dev" }
+val versionNumber: Int = System.getenv("STRATA_VERSION_CODE")?.toIntOrNull() ?: 1
+
 android {
     namespace = "top.next.strata"
     compileSdk = 34
@@ -10,8 +17,8 @@ android {
         applicationId = "top.next.strata"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0-m0"
+        versionCode = versionNumber
+        versionName = versionBase
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

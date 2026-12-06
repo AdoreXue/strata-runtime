@@ -24,6 +24,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final int TARGET_FPS = 60;
     private static final long HUD_INTERVAL_MS = 1000L;
 
+    private TextView versionLine;
     private TextView status;
     private TextView stats;
     private boolean runtimeReady;
@@ -53,6 +54,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(24, 48, 24, 24);
+
+        versionLine = new TextView(this);
+        versionLine.setTextColor(Color.LTGRAY);
+        versionLine.setTextSize(10f);
+        versionLine.setText(versionLabel());
+        panel.addView(versionLine);
 
         status = new TextView(this);
         status.setTextColor(Color.WHITE);
@@ -102,6 +109,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         runtimeReady = rc == 0;
         Log.i(TAG, "nativeInit -> " + rc);
         status.setText("abi " + abi + "\ninit rc=" + rc);
+    }
+
+    /** "strata 0.1.0-m2.<sha> (10042)": the build this APK came from. */
+    private String versionLabel() {
+        try {
+            android.content.pm.PackageInfo info =
+                    getPackageManager().getPackageInfo(getPackageName(), 0);
+            return "strata " + info.versionName + " (" + info.getLongVersionCode() + ")";
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return "strata version unknown";
+        }
     }
 
     private void loadSamplePlugin() {

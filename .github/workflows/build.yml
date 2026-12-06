@@ -216,11 +216,33 @@ jobs:
             echo "pack.zip contains no shared objects"
           fi
 
+      # Version rule (docs/versioning.md): milestone from /VERSION, short commit
+      # appended to the name, versionCode derived from the run number so every
+      # build outranks the last one and installs over it.
+      - name: compute version
+        run: |
+          base="$(tr -d '[:space:]' < VERSION)"
+          short="${GITHUB_SHA::7}"
+          echo "STRATA_VERSION_NAME=${base}.${short}" >> "$GITHUB_ENV"
+          echo "STRATA_VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+          echo "version ${base}.${short} ($((10000 + GITHUB_RUN_NUMBER)))"
+
       - name: assembleDebug
         run: gradle :app:assembleDebug --no-daemon --stacktrace --warning-mode=summary
 
       - name: report apk
-        run: ls -lh app/build/outputs/apk/debug/
+        run: |
+          ls -lh app/build/outputs/apk/debug/
+          # The manifest must carry the computed version; a stale 1/0.1.0-m0
+          # means the wiring broke.
+          AAPT="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | tail -1)"
+          "$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk | head -2
+          "$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk \
+            | grep -q "versionCode='${STRATA_VERSION_CODE}'" \
+            || { echo "::error::apk versionCode is not ${STRATA_VERSION_CODE}"; exit 1; }
+          "$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk \
+            | grep -q "versionName='${STRATA_VERSION_NAME}'" \
+            || { echo "::error::apk versionName is not ${STRATA_VERSION_NAME}"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
