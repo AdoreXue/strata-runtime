@@ -1,5 +1,8 @@
 name: build
 
+permissions:
+  contents: write
+
 on:
   push:
     branches: [main]
@@ -254,3 +257,21 @@ jobs:
         with:
           name: strata-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      # Artifacts zip are slow to pull through the API and need a token; a
+      # release asset gives the phone a plain public URL and a stable name.
+      - name: publish apk release asset
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          cp "$apk" strata-m2-debug.apk
+          sha256sum strata-m2-debug.apk | cut -d' ' -f1 > strata-m2-debug.apk.sha256
+          cat strata-m2-debug.apk.sha256
+          TAG=apk-m2-latest
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "strata M2 dev APK" --notes "rolling debug APK, rebuilt by every workflow_dispatch" 
+          gh release upload "$TAG" strata-m2-debug.apk strata-m2-debug.apk.sha256 --clobber
+          echo "https://github.com/${{ github.repository }}/releases/download/$TAG/strata-m2-debug.apk"
