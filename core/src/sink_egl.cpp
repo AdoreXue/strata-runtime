@@ -51,6 +51,26 @@ void copy_into(char* dst, size_t dst_size, const char* src) {
     dst[len] = '\0';
 }
 
+/* EGL allows a context to be current on exactly one thread at a time. The
+ * context is created on whatever thread attaches the surface (the UI thread),
+ * and frames are drawn on the frame loop thread, so every bind site must also
+ * release: bind -> use -> unbind. Leaving it current on the creating thread
+ * makes every frame's eglMakeCurrent fail with EGL_BAD_ACCESS and the loop then
+ * skips all frames (frames=0, skipped climbing). */
+bool bind_current(EglSink* sink) {
+    if (sink == nullptr || sink->surface == EGL_NO_SURFACE || sink->context == EGL_NO_CONTEXT) {
+        return false;
+    }
+    return eglMakeCurrent(sink->display, sink->surface, sink->surface, sink->context) == EGL_TRUE;
+}
+
+void release_current(EglSink* sink) {
+    if (sink == nullptr || sink->display == EGL_NO_DISPLAY) {
+        return;
+    }
+    eglMakeCurrent(sink->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+}
+
 stratum_status sink_resize(void* self, int32_t width, int32_t height) {
     auto* sink = static_cast<EglSink*>(self);
     if (sink == nullptr || width <= 0 || height <= 0) {
@@ -67,8 +87,13 @@ stratum_status sink_acquire(void* self, uint64_t frame_id) {
     if (sink == nullptr || sink->surface == EGL_NO_SURFACE) {
         return STRATUM_E_PLATFORM;
     }
-    if (eglMakeCurrent(sink->display, sink->surface, sink->surface, sink->context) != EGL_TRUE) {
-        SLOGE("sink acquire: eglMakeCurrent failed: 0x%x", eglGetError());
+    if (!bind_current(sink)) {
+        /* Throttle: this fires once per frame while the surface is unusable. */
+        static uint32_t failures = 0;
+        const EGLint error = eglGetError();
+        if (failures++ % 120u == 0u) {
+            SLOGE("sink acquire: eglMakeCurrent failed: 0x%x (%u failures)", error, failures);
+        }
         return STRATUM_E_PLATFORM;
     }
     return STRATUM_OK;
@@ -88,8 +113,12 @@ stratum_status sink_present(void* self, uint64_t frame_id, uint32_t flags) {
         /* EGL_BAD_SURFACE / EGL_CONTEXT_LOST happen on background transitions;
          * the host treats them as surface-lost, not as a crash. */
         SLOGW("sink present: eglSwapBuffers failed: 0x%x", error);
+        release_current(sink);
         return STRATUM_E_PLATFORM;
     }
+    /* Hand the context back so any other thread (UI thread capability probe,
+     * shutdown) can bind it. */
+    release_current(sink);
     return STRATUM_OK;
 }
 
@@ -194,7 +223,7 @@ stratum_status egl_sink_create(void* native_window, PresentSinkV1* slot) {
         sink_destroy(sink);
         return STRATUM_E_UNSUPPORTED;
     }
-    if (eglMakeCurrent(sink->display, sink->surface, sink->surface, sink->context) != EGL_TRUE) {
+    if (!bind_current(sink)) {
         SLOGE("eglMakeCurrent failed: 0x%x", eglGetError());
         sink_destroy(sink);
         return STRATUM_E_PLATFORM;
@@ -206,6 +235,9 @@ stratum_status egl_sink_create(void* native_window, PresentSinkV1* slot) {
     eglQuerySurface(sink->display, sink->surface, EGL_HEIGHT, &height);
     sink->width = width;
     sink->height = height;
+    /* Release before handing the sink out: the frame loop thread owns the
+     * context from now on and binds it itself in acquire(). */
+    release_current(sink);
 
     slot->size = sizeof(PresentSinkV1);
     slot->kind = STRATUM_SINK_EGL;
@@ -230,7 +262,7 @@ void egl_sink_fill_caps(PresentSinkV1* sink, stratum_caps* caps) {
     if (egl == nullptr || egl->context == EGL_NO_CONTEXT) {
         return;
     }
-    if (eglMakeCurrent(egl->display, egl->surface, egl->surface, egl->context) != EGL_TRUE) {
+    if (!bind_current(egl)) {
         SLOGW("caps probe: eglMakeCurrent failed");
         return;
     }

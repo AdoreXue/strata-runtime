@@ -69,6 +69,11 @@ void log_set_file(const char* path);
 
 }  // namespace stratum
 
+/* C entry point defined in log.cpp: lets the Rust shell push a message into the
+ * same mirrored log file. Rust failures never pass through the C++ core, and the
+ * mirrored file is the only record that survives a crashed process. */
+extern "C" void strata_log_line(int32_t level, const char* message);
+
 #define SLOGV(...) ::stratum::log_write(STRATUM_LOG_VERBOSE, __VA_ARGS__)
 #define SLOGD(...) ::stratum::log_write(STRATUM_LOG_DEBUG, __VA_ARGS__)
 #define SLOGI(...) ::stratum::log_write(STRATUM_LOG_INFO, __VA_ARGS__)

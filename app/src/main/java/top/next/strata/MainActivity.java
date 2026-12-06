@@ -112,6 +112,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         // native crash is still readable from the app (logcat is not always
         // available on a device without adb).
         NativeBridge.nativeSetLogFile(new java.io.File(getFilesDir(), "strata.log").getAbsolutePath());
+        // The file is append-only, so at this point it still holds the previous
+        // run's tail - export it now, because a native crash takes the process
+        // down and nothing inside the app can copy the file afterwards.
+        exportLog();
 
         String abi = NativeBridge.nativeAbiVersion();
         Log.i(TAG, "strata abi " + abi);
@@ -127,6 +131,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     /** Shows the tail of files/strata.log: the device-side crash breadcrumb trail. */
     private void showLog() {
+        exportLog();
         java.io.File file = new java.io.File(getFilesDir(), "strata.log");
         String text;
         try {
@@ -144,7 +149,55 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         } catch (Exception e) {
             text = "log read failed: " + e;
         }
-        status.setText(text);
+        status.setText(text + "\n-> Download/DSH-Go/strata-log.txt");
+    }
+
+    /**
+     * Copies files/strata.log into Download/DSH-Go/strata-log.txt.
+     *
+     * A native crash kills the process, so the file cannot be pulled afterwards,
+     * and logcat needs an adb channel the device may not have open. Exporting on
+     * every launch puts the previous run's breadcrumb trail in shared storage
+     * where a host-side tool can read it without any permission grant.
+     */
+    private void exportLog() {
+        final java.io.File file = new java.io.File(getFilesDir(), "strata.log");
+        if (!file.exists()) {
+            return;
+        }
+        final String name = "strata-log.txt";
+        final String relativePath = android.os.Environment.DIRECTORY_DOWNLOADS + "/DSH-Go";
+        try {
+            final byte[] bytes = java.nio.file.Files.readAllBytes(file.toPath());
+            final android.content.ContentResolver resolver = getContentResolver();
+            try {
+                // Replace the previous export instead of stacking " (1).txt" copies.
+                resolver.delete(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        android.provider.MediaStore.MediaColumns.DISPLAY_NAME + "=? AND "
+                                + android.provider.MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                        new String[] {name, relativePath + "/"});
+            } catch (Exception ignored) {
+                // The delete is only housekeeping; the insert below still works.
+            }
+            final android.content.ContentValues values = new android.content.ContentValues();
+            values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+            values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+            values.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relativePath);
+            final android.net.Uri uri = resolver.insert(
+                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) {
+                Log.w(TAG, "exportLog: MediaStore insert returned null");
+                return;
+            }
+            try (java.io.OutputStream out = resolver.openOutputStream(uri, "wt")) {
+                if (out != null) {
+                    out.write(bytes);
+                }
+            }
+            Log.i(TAG, "exportLog: wrote " + bytes.length + " bytes to " + relativePath + "/" + name);
+        } catch (Exception e) {
+            Log.w(TAG, "exportLog failed", e);
+        }
     }
 
     /** "strata 0.1.0-m2.<sha> (10042)": the build this APK came from. */

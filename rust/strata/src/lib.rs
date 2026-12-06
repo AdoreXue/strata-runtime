@@ -9,6 +9,7 @@ mod ffi;
 use core::ffi::{c_char, c_void, CStr};
 use std::ffi::CString;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Once;
 
 use ffi::*;
 
@@ -86,6 +87,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeInit(
     cache_dir: JObject,
     api_level: i32,
 ) -> i32 {
+    install_panic_hook();
     unsafe {
         let lib_dir = to_cstring(&read_jstring(env, lib_dir));
         let files_dir = to_cstring(&read_jstring(env, files_dir));
@@ -486,5 +488,26 @@ fn log_error(message: &str) {
     let tag = CString::new("Strata").unwrap();
     unsafe {
         __android_log_write(6 /* ANDROID_LOG_ERROR */, tag.as_ptr(), text.as_ptr());
+        // Mirror into the core log file as well: the mirrored file is the only
+        // evidence that survives a crashed process (see strata_set_log_file).
+        strata_log_line(6 /* STRATUM_LOG_ERROR */, text.as_ptr());
     }
+}
+
+static PANIC_HOOK: Once = Once::new();
+
+/// Rust panics abort this process (panic = "abort"), so the hook is the last
+/// chance to leave a breadcrumb: it runs before the abort and writes a line
+/// into the mirrored log file that the app exports after a crash.
+fn install_panic_hook() {
+    PANIC_HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let text = to_cstring(&format!("rust panic: {}", info));
+            unsafe {
+                strata_log_line(6 /* STRATUM_LOG_ERROR */, text.as_ptr());
+            }
+            previous(info);
+        }));
+    });
 }

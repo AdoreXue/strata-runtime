@@ -109,3 +109,16 @@ void log_write(stratum_log_level level, const char* fmt, ...) {
 }
 
 }  // namespace stratum
+
+/* C entry point so the Rust shell can mirror a message into the same log file.
+ * Rust-side failures (a rejected plugin, a failed dlopen) never pass through the
+ * C++ core, and logcat is gone once the process dies, so this is how they reach
+ * the exported strata.log that explains a crash. */
+extern "C" void strata_log_line(int32_t level, const char* message) {
+    if (message == nullptr) {
+        return;
+    }
+    const bool known = level >= STRATUM_LOG_VERBOSE && level <= STRATUM_LOG_ERROR;
+    stratum::log_write(known ? static_cast<stratum_log_level>(level) : STRATUM_LOG_INFO, "%s",
+                       message);
+}

@@ -78,6 +78,8 @@ extern "C" {
     pub fn stratum_runtime_caps(out_caps: *mut Caps) -> i32;
     pub fn stratum_status_name(status: i32) -> *const c_char;
     pub fn strata_set_log_file(path: *const c_char) -> i32;
+    // Mirrors a Rust-side message into the same file as the C++ core log.
+    pub fn strata_log_line(level: i32, message: *const c_char);
 
     pub fn stratum_presenter_create(window: *mut c_void, out: *mut u64) -> i32;
     pub fn stratum_presenter_set_clear_color(h: u64, r: f32, g: f32, b: f32, a: f32) -> i32;
