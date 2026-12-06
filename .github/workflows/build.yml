@@ -77,6 +77,7 @@ jobs:
           TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           "${TOOLCHAIN}/aarch64-linux-android29-clang++" \
             -std=c++17 -O2 -fPIC -shared -fvisibility=hidden \
+            -Wl,-z,max-page-size=16384 \
             -I include \
             -o out/jniLibs/arm64-v8a/libstratum_sample_triangle.so \
             plugin/sample_triangle/triangle.cpp \
