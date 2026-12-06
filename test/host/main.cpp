@@ -297,6 +297,28 @@ std::string absolute(const std::string& path) {
     return std::string(buffer);
 }
 
+/* Device debugging depends on this: when logcat is unreachable the mirrored
+ * file is the only record of how far a native path got before a crash. */
+void test_log_file() {
+    const char* path = "/tmp/strata-host-log-test.log";
+    std::remove(path);
+    log_set_file(path);
+    SLOGI("host log file probe %d", 4242);
+    std::string written;
+    if (FILE* in = std::fopen(path, "rb")) {
+        char buffer[512];
+        const size_t got = std::fread(buffer, 1, sizeof(buffer) - 1, in);
+        buffer[got] = '\0';
+        written.assign(buffer, got);
+        std::fclose(in);
+    }
+    check("log file receives the line", written.find("host log file probe 4242") != std::string::npos,
+          written);
+    log_set_file(nullptr);
+    SLOGI("after close");
+    std::printf("[PASS] log file mirror verified\n");
+}
+
 int main(int argc, char** argv) {
     const std::string fake_plugin =
         absolute(argc > 1 ? argv[1] : "./libstratum_fake_plugin.so");
@@ -335,9 +357,11 @@ int main(int argc, char** argv) {
     test_stale_present_request();
     test_capabilities();
     test_handle_churn();
+    test_log_file();
 
     stratum_runtime_shutdown();
     check("runtime shutdown", !rt().initialized);
+
     check("A3 handle table empty after shutdown", handles().live_count() == 0,
           "live=" + std::to_string(handles().live_count()));
 

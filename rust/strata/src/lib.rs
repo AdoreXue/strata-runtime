@@ -48,6 +48,19 @@ unsafe fn return_string(env: JniEnv, value: &str) -> JObject {
     strata_jni_new_utf(env, text.as_ptr())
 }
 
+/// Debug aid: mirror core logs into a file on disk (see strata_set_log_file).
+#[no_mangle]
+pub extern "system" fn Java_top_next_strata_NativeBridge_nativeSetLogFile(
+    env: JniEnv,
+    _class: JObject,
+    path: JObject,
+) -> i32 {
+    unsafe {
+        let path = to_cstring(&read_jstring(env, path));
+        strata_set_log_file(path.as_ptr())
+    }
+}
+
 #[no_mangle]
 pub extern "system" fn Java_top_next_strata_NativeBridge_nativeAbiVersion(
     env: JniEnv,

@@ -98,10 +98,20 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         probeButton.setOnClickListener(v -> runProbe());
         panel.addView(probeButton);
 
+        Button logButton = new Button(this);
+        logButton.setText("SHOW LOG");
+        logButton.setOnClickListener(v -> showLog());
+        panel.addView(logButton);
+
         root.addView(panel, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP));
         setContentView(root);
+
+        // Mirrored onto disk before anything else runs, so the last step before a
+        // native crash is still readable from the app (logcat is not always
+        // available on a device without adb).
+        NativeBridge.nativeSetLogFile(new java.io.File(getFilesDir(), "strata.log").getAbsolutePath());
 
         String abi = NativeBridge.nativeAbiVersion();
         Log.i(TAG, "strata abi " + abi);
@@ -113,6 +123,28 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         runtimeReady = rc == 0;
         Log.i(TAG, "nativeInit -> " + rc);
         status.setText("abi " + abi + "\ninit rc=" + rc);
+    }
+
+    /** Shows the tail of files/strata.log: the device-side crash breadcrumb trail. */
+    private void showLog() {
+        java.io.File file = new java.io.File(getFilesDir(), "strata.log");
+        String text;
+        try {
+            if (!file.exists()) {
+                status.setText("no log yet: " + file.getAbsolutePath());
+                return;
+            }
+            java.util.List<String> lines = java.nio.file.Files.readAllLines(file.toPath());
+            int from = Math.max(0, lines.size() - 16);
+            StringBuilder tail = new StringBuilder();
+            for (int i = from; i < lines.size(); i++) {
+                tail.append(lines.get(i)).append('\n');
+            }
+            text = tail.toString();
+        } catch (Exception e) {
+            text = "log read failed: " + e;
+        }
+        status.setText(text);
     }
 
     /** "strata 0.1.0-m2.<sha> (10042)": the build this APK came from. */
@@ -132,11 +164,17 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             return;
         }
         String path = getApplicationInfo().nativeLibraryDir + "/libstratum_sample_triangle.so";
-        pluginHandle = NativeBridge.nativeLoadPlugin(path);
-        String desc = NativeBridge.nativeDescribePlugin();
-        int rc = NativeBridge.nativeAttachPlugin();
-        Log.i(TAG, "loadPlugin -> " + pluginHandle + " attach -> " + rc);
-        status.setText("plugin handle=" + pluginHandle + "\nattach rc=" + rc + "\n" + desc);
+        try {
+            pluginHandle = NativeBridge.nativeLoadPlugin(path);
+            String desc = NativeBridge.nativeDescribePlugin();
+            int rc = NativeBridge.nativeAttachPlugin();
+            Log.i(TAG, "loadPlugin -> " + pluginHandle + " attach -> " + rc);
+            status.setText("plugin handle=" + pluginHandle + "\nattach rc=" + rc + "\n" + desc);
+        } catch (Throwable t) {
+            // A JNI-level throwable kills the process silently otherwise.
+            Log.e(TAG, "loadSamplePlugin failed", t);
+            status.setText("load plugin threw: " + t + "\n" + path);
+        }
     }
 
     /**

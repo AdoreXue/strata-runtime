@@ -135,6 +135,9 @@ stratum_status plugin_load(const char* path, Plugin** out_plugin) {
      * nativeLibraryDir, so the absolute path handed to us does not exist on disk.
      * Try it first (extracted layout), then fall back to the bare soname, which
      * the app linker namespace resolves from the APK itself. */
+    /* Breadcrumb trail: each step logs before it runs, so a native crash inside a
+     * plugin still leaves the last reached step in the mirrored log file. */
+    SLOGI("plugin_load: start path=%s", path);
     void* library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     bool loaded_by_bare_name = false;
     if (library == nullptr) {
@@ -155,6 +158,7 @@ stratum_status plugin_load(const char* path, Plugin** out_plugin) {
         return STRATUM_E_IO;
     }
     (void)loaded_by_bare_name;
+    SLOGI("plugin_load: dlopen ok (%s)", loaded_by_bare_name ? "bare soname" : "absolute path");
 
     auto* query = reinterpret_cast<stratum_plugin_query_fn>(
         dlsym(library, STRATA_PLUGIN_QUERY_SYMBOL));
@@ -191,6 +195,8 @@ stratum_status plugin_load(const char* path, Plugin** out_plugin) {
         dlclose(library);
         return STRATUM_E_PLUGIN_REJECTED;
     }
+    SLOGI("plugin_load: %s ok, id=%s abi=%u.%u.%u", STRATA_PLUGIN_QUERY_SYMBOL, desc->id,
+          desc->abi[0], desc->abi[1], desc->abi[2]);
     if (desc->abi[0] != STRATA_PLUGIN_ABI_MAJOR || desc->abi[1] > STRATA_PLUGIN_ABI_MINOR) {
         SLOGE("plugin rejected: '%s' built for ABI %u.%u, core is %u.%u (ADR-0004)", desc->id,
               desc->abi[0], desc->abi[1], (unsigned)STRATA_PLUGIN_ABI_MAJOR,
@@ -220,6 +226,7 @@ stratum_status plugin_load(const char* path, Plugin** out_plugin) {
         }
     }
 
+    SLOGI("plugin_load: sink and capabilities ok, auditing imports");
     AuditHit hit;
     if (!audit_symbols(reinterpret_cast<void*>(query), &hit)) {
         SLOGE("plugin rejected: '%s' imports %s, which violates %s; use %s instead", desc->id,
@@ -271,12 +278,14 @@ stratum_status plugin_start(Plugin* plugin, PresentTarget* target) {
         caps = rt().caps;
         caps.size = sizeof(caps);
     }
+    SLOGI("plugin_start: calling init for '%s'", plugin->id.c_str());
     status = plugin->api->init(plugin->api->self, &plugin->host, &caps);
     if (status != STRATUM_OK) {
         SLOGE("plugin '%s' init failed: %s", plugin->id.c_str(), stratum_status_name(status));
         plugin->host.host = nullptr;
         return status;
     }
+    SLOGI("plugin_start: init ok, calling resize(%dx%d)", target->width, target->height);
     if (plugin->api->resize != nullptr) {
         status = plugin->api->resize(plugin->api->self, target->width, target->height);
         if (status != STRATUM_OK) {

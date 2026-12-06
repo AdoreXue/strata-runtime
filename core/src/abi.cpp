@@ -231,6 +231,11 @@ stratum_status stratum_plugin_destroy(stratum_handle plugin_handle) {
     return STRATUM_OK;
 }
 
+stratum_status strata_set_log_file(const char* path) {
+    log_set_file(path);
+    return STRATUM_OK;
+}
+
 stratum_status stratum_plugin_describe(stratum_handle plugin_handle, char* out, uint32_t out_size) {
     if (out == nullptr || out_size == 0) {
         return STRATUM_E_INVALID_ARG;

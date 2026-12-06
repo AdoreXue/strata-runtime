@@ -23,6 +23,13 @@ public final class NativeBridge {
 
     public static native String nativeAbiVersion();
 
+    /**
+     * Debug aid: every core log line is appended to this file, flushed per line,
+     * so a native crash still leaves the step it reached on disk. Pass null to
+     * stop mirroring.
+     */
+    public static native int nativeSetLogFile(String path);
+
     public static native String nativeCaps();
 
     public static native int nativeAttachSurface(Surface surface, int targetFps);

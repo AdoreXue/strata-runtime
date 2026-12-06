@@ -2,12 +2,44 @@
 
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 
 #if defined(__ANDROID__)
 #include <android/log.h>
 #endif
 
 namespace stratum {
+namespace {
+
+std::mutex g_log_file_mu;
+FILE* g_log_fp = nullptr;
+
+/* Written before the line reaches the sink or logcat: a crash a few instructions
+ * later still leaves the step that was reached on disk. */
+void log_file_line(const char* text) {
+    std::lock_guard<std::mutex> lock(g_log_file_mu);
+    if (g_log_fp == nullptr) {
+        return;
+    }
+    std::fprintf(g_log_fp, "%s\n", text);
+    std::fflush(g_log_fp);
+}
+
+}  // namespace
+
+void log_set_file(const char* path) {
+    std::lock_guard<std::mutex> lock(g_log_file_mu);
+    if (g_log_fp != nullptr) {
+        std::fclose(g_log_fp);
+        g_log_fp = nullptr;
+    }
+    if (path == nullptr || path[0] == '\0') {
+        return;
+    }
+    /* Append: a relaunch keeps the lines from the run that crashed. */
+    g_log_fp = std::fopen(path, "a");
+}
+
 #if !defined(__ANDROID__)
 namespace {
 
@@ -40,6 +72,8 @@ void log_write(stratum_log_level level, const char* fmt, ...) {
     if (written < 0) {
         buffer[0] = '\0';
     }
+
+    log_file_line(buffer);
 
     RuntimeState& state = rt();
     if (state.sink != nullptr) {

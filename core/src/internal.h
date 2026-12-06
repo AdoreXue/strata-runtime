@@ -64,6 +64,9 @@ HandleTable& handles();
 void log_write(stratum_log_level level, const char* fmt, ...)
     __attribute__((format(printf, 2, 3)));
 
+/* Mirror every log line into this file (append, flushed per line). NULL closes. */
+void log_set_file(const char* path);
+
 }  // namespace stratum
 
 #define SLOGV(...) ::stratum::log_write(STRATUM_LOG_VERBOSE, __VA_ARGS__)

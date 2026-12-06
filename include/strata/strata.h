@@ -81,6 +81,11 @@ void stratum_runtime_shutdown(void);
 const char* stratum_runtime_abi_string(void);
 stratum_status stratum_runtime_caps(stratum_caps* out_caps);
 
+/* Debug aid: tee every core log line into an append-only file, flushed per line.
+ * On a device where logcat is unavailable a crash then leaves the last reached
+ * step on disk. Pass NULL or "" to close it. */
+stratum_status strata_set_log_file(const char* path);
+
 /* Presenter: the core owns the single present point. Plugins request, never swap. */
 stratum_status stratum_presenter_create(void* native_window, stratum_handle* out_presenter);
 stratum_status stratum_presenter_set_clear_color(stratum_handle presenter, float r, float g,
