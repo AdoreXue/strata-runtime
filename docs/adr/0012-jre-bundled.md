@@ -25,6 +25,15 @@ JRE 分两类内容，**它们的落地位置不同**：
   - `jni`：只在 jniLibs 留一份，资产包不含 .so。体积最小，但裸名映射一旦失败就没有第二条路（`jvm_boot` 直接返回 `STRATA_E_IO`）；
   - `assets`：只在资产包留一份，走解压后的绝对路径，用于在设备上验证兜底那条路。
 
+  三种布局的实测（JRE 21.0.1+12，arm64-v8a，同一个 commit 的两次构建）：
+
+  | 布局 | APK | assets/jre/pack.zip | pack.zip 内 .so | jniLibs .so |
+  | --- | --- | --- | --- | --- |
+  | `both` | 72,216,196 B | 48,309,824 B | 全量 | 32 |
+  | `jni` | 64,127,840 B（−8,088,356 B，−11.2%） | 40,055,756 B | **0** | 32（含 `lib/libjsig.so` 在内的全部 JRE 库） |
+
+  `jni` 布局下资产包必须完全不含 .so，这条由 CI 断言守着（`.github/workflows/build.yml` 的 pack 步骤：`jre_libs=jni` 时若 `pack.zip` 里还有 `.so` 就 `::error::` 退出）。此前的实现在去重分支里 `continue` 前漏删，导致 `lib/libjsig.so`（7,440 B）残留在包里。
+
 ### 2. JNI Invocation 的前提：必须来自我们自己的 libjvm.so
 
 **不能**从系统拿 `JNI_CreateJavaVM`（`libandroid_runtime.so` 里那份是给系统进程用的，应用层调用必失败）。正确做法是从自带的 libjvm.so 里 `dlsym("JNI_CreateJavaVM")`。
