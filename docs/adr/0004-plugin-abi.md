@@ -27,6 +27,12 @@ int32_t stratum_plugin_query(uint32_t host_abi, stratum_plugin_desc* out);
 
 核心需同时兼容当前 minor 与前一个 minor。
 
+**线程与 GL 上下文契约**：
+
+- `init` / `shutdown` 在调用 `stratum_plugin_attach` / `stratum_plugin_detach` 的线程上执行，**此时没有 EGL 上下文 current**。
+- `draw_frame` 在核心的帧线程上执行，**核心已为该线程 `eglMakeCurrent`**。
+- 因此 GL 对象只能在 `draw_frame` 里创建、使用、销毁；插件应在首帧惰性建 GPU 资源。在 `init` 里调 GL 是进程级崩溃，核心无法捕获（M2 真机实测：样例插件在 init 里编译着色器 → 点 LOAD SAMPLE PLUGIN 整个进程消失）。
+
 ## 后果
 
 - 正面：一次 dlopen + 一次 query，之后全是直接函数指针调用，热路径零查找。

@@ -98,7 +98,17 @@ typedef struct stratum_host_api_v1 {
 } stratum_host_api_v1;
 
 /* Plugin function table. The core calls init once, resize on surface change,
- * draw_frame once per frame, shutdown once before unload. */
+ * draw_frame once per frame, shutdown once before unload.
+ *
+ * Threading and GL context contract:
+ *   - init and shutdown run on the thread that called stratum_plugin_attach /
+ *     stratum_plugin_detach, with NO EGL context current. They may allocate,
+ *     open files and log, but must not issue GL or EGL calls.
+ *   - draw_frame runs on the core's frame thread with the core's EGL context
+ *     already made current: that is the only place a plugin may create, use or
+ *     delete GL objects. Build GPU state lazily on the first frame.
+ * Breaking this contract is an immediate process crash on most drivers, which
+ * the core cannot catch (ADR-0003, ADR-0004). */
 typedef struct stratum_plugin_api_v1 {
     uint32_t size;
     void* self;

@@ -44,6 +44,7 @@ struct TriangleState {
     int32_t width = 0;
     int32_t height = 0;
     uint64_t frames_drawn = 0;
+    bool gl_ready = false;
 };
 
 TriangleState g_state;
@@ -91,6 +92,19 @@ stratum_status plugin_init(void* self, const stratum_host_api_v1* host, const st
             log_line("GLES 3.0 is required; degrading to nothing");
             return STRATUM_E_UNSUPPORTED;
         }
+    }
+    /* init runs on the host's calling thread, which has no EGL context current
+     * (the core only binds one for draw_frame). Creating GL objects here would
+     * crash the process, so every GL call waits for the first frame. */
+    log_line("sample_triangle init: GL setup deferred to the first frame");
+    return STRATUM_OK;
+}
+
+/* Creates the program and geometry once, on a thread that has the core's EGL
+ * context current. Called from draw_frame only. */
+stratum_status ensure_gl(TriangleState* state) {
+    if (state->gl_ready) {
+        return STRATUM_OK;
     }
 
     const GLuint vertex = compile(GL_VERTEX_SHADER, kVertexShader);
@@ -145,6 +159,7 @@ stratum_status plugin_init(void* self, const stratum_host_api_v1* host, const st
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(GLfloat),
                           reinterpret_cast<const void*>(2 * sizeof(GLfloat)));
     glBindVertexArray(0);
+    state->gl_ready = true;
     return STRATUM_OK;
 }
 
@@ -163,8 +178,11 @@ stratum_status plugin_draw_frame(void* self, const stratum_frame_info* info) {
     if (state == nullptr || info == nullptr || state->host == nullptr) {
         return STRATUM_E_INVALID_ARG;
     }
-    if (state->program == 0) {
-        return STRATUM_E_UNSUPPORTED;
+    if (!state->gl_ready) {
+        const stratum_status setup = ensure_gl(state);
+        if (setup != STRATUM_OK) {
+            return setup;
+        }
     }
 
     glViewport(0, 0, info->width, info->height);
@@ -195,18 +213,12 @@ void plugin_shutdown(void* self) {
     if (state == nullptr) {
         return;
     }
-    if (state->vbo != 0) {
-        glDeleteBuffers(1, &state->vbo);
-        state->vbo = 0;
-    }
-    if (state->vao != 0) {
-        glDeleteVertexArrays(1, &state->vao);
-        state->vao = 0;
-    }
-    if (state->program != 0) {
-        glDeleteProgram(state->program);
-        state->program = 0;
-    }
+    /* shutdown also runs without an EGL context current, so the GL objects are
+     * released with the context itself instead of being deleted here. */
+    state->vbo = 0;
+    state->vao = 0;
+    state->program = 0;
+    state->gl_ready = false;
     char message[128] = {};
     std::snprintf(message, sizeof(message), "sample_triangle shutdown after %llu frames",
                   static_cast<unsigned long long>(state->frames_drawn));
