@@ -187,6 +187,12 @@ jobs:
           mkdir -p out/classes
           javac -d out/classes --release 17 tools/probe/Probe.java
           ./tools/make_pack.sh classes out/classes probe-1 app/src/main/assets
+          # The launcher classes live at assets/classes; JreInstaller.ensureClasses
+          # must read the same directory name. Assert both sides so a rename on one
+          # side cannot silently ship a build whose JVM boot throws FileNotFound.
+          test -f app/src/main/assets/classes/pack.sha256 || { echo "::error::assets/classes/pack.sha256 missing"; exit 1; }
+          grep -q 'ensurePack(context, "classes", "classes"' app/src/main/java/top/next/strata/JreInstaller.java \
+            || { echo "::error::JreInstaller does not read assets/classes"; exit 1; }
 
       - name: pack embedded jre
         if: ${{ inputs.jre_url != '' }}

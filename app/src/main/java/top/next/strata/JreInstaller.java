@@ -48,12 +48,12 @@ public final class JreInstaller {
     }
 
     /**
-     * Extracts assets/app/pack.zip into files/classes. The launcher classpath is a
+     * Extracts assets/classes/pack.zip into files/classes. The launcher classpath is a
      * directory we own, so a mod or a test main can be dropped in without rebuilding
      * the APK; the pack is stamped the same way the JRE is.
      */
     public static File ensureClasses(Context context) throws IOException {
-        return ensurePack(context, "app", "classes", ".strata-classes-stamp");
+        return ensurePack(context, "classes", "classes", ".strata-classes-stamp");
     }
 
     /** Shared zip-pack installer: asset dir + target dir + stamp name. */
