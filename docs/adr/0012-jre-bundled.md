@@ -59,6 +59,17 @@ JRE 分两类内容，**它们的落地位置不同**：
 
 Android 15 起存在 16KB 页大小的设备，未适配的 native 库在那些设备上**直接加载失败**。JRE 的库必须用 `-Wl,-z,max-page-size=16384` 构建（NDK r27 需要显式开，r28 起是默认），且所有 `.so` 的 `PT_LOAD` 对齐都要满足。这件事在构建期一次性做完（CI 里 `readelf -lW` 断言 `Align == 0x4000`），不能留到运行期探测。
 
+### 4b. 原生库依赖闭包：libc++_shared.so 必须打进 APK
+
+`libstrata.so` 与插件都由 clang++/rustc 链 C++ 运行库，`DT_NEEDED` 里有 `libc++_shared.so`。仓库没有 CMakeLists（C++ 由 cargo 的 build.rs 编译），AGP 不会替我们自动打包这份运行库 —— 缺了它，`System.loadLibrary("strata")` 直接抛 `UnsatisfiedLinkError`，App 在 `onCreate` 就闪退（M2 首版真机闪退的根因）。
+
+打包规则：CI 从 `$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so` 复制进 `jniLibs/arm64-v8a/`，并加两道守卫：
+
+1. 依赖审计：对每个自有 `.so` 跑 `llvm-readobj --needed-libs`，每个 NEEDED 要么在 `jniLibs/arm64-v8a/` 里，要么属于平台白名单（libc/libm/libdl/liblog/libandroid/libEGL/libGLESv3/libz）；
+2. 对齐断言：自有 `.so` 与 `libc++_shared.so` 的 `PT_LOAD` 对齐必须是 `0x4000`。
+
+插件侧同理：插件 APK 自己也要带 `libc++_shared.so`；当前样例插件跟随核心一起从 jniLibs 打包。
+
 ### 5. 启动参数：显式注入一切路径
 
 `extractNativeLibs=false` 时不能指望系统给默认值，全部显式给：
