@@ -17,3 +17,5 @@ app/src/main/assets/jre/
 app/src/main/assets/app/
 app/src/main/assets/classes/
 app/src/main/jniLibs/
+# design docs are kept locally, never committed
+docs/

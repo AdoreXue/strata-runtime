@@ -2,7 +2,7 @@ plugins {
     id("com.android.application")
 }
 
-// Version rule (docs/versioning.md): the milestone lives in /VERSION, CI
+// Version rule (local doc: strata-docs/versioning.md): the milestone lives in /VERSION, CI
 // appends the short commit to versionName and derives versionCode from the
 // workflow run number. A local build keeps the plain milestone string.
 val versionBase: String = System.getenv("STRATA_VERSION_NAME")

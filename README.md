@@ -4,7 +4,7 @@ Android 上的 Minecraft Java 版**运行时内核**：嵌入 JRE、持有 Surfa
 
 不是启动器 UI。宿主只提供 Surface、生命周期与输入，其余全在内核。
 
-> 状态：**设计阶段**。当前仓库只有架构决策记录与路线图，没有可运行代码。
+> 状态：**M2**。核心库、插件 ABI、帧循环与内嵌 JRE 引导已可运行，设计文档不入库（见下）。
 
 ## 目标
 
@@ -13,23 +13,27 @@ Android 上的 Minecraft Java 版**运行时内核**：嵌入 JRE、持有 Surfa
 - 图形默认走「符号兼容 libGL → GLES 3.2 直转」，桌面 GL 4.6 需求由可选 Kopper/zink 插件承担。
 - 能力声明 + 统一降级，任何设备差异变成日志而不是闪退。
 
-## 仓库结构（规划）
+## 仓库结构
 
 ```
-docs/adr/          架构决策记录
-docs/architecture.md  模块边界与一帧时序
-docs/roadmap.md    里程碑与验收标准
-core/              C++ 核心（EGL 所有权、帧循环、句柄表、caps）
-bridge/            Rust：JNI 入口、插件加载与协商、cxx 边界
-plugins/           插件实现（gl-gles32 / glfw-android / openal-oboe / kopper-zink）
-host/              Kotlin 瘦宿主（Surface、生命周期、输入转发）
+core/              C++ 核心（EGL 所有权、帧循环、句柄表、caps、JVM 引导）
+rust/              Rust：JNI 入口、插件加载与协商、cxx 边界
+plugin/            样例插件与插件实现（sample_triangle / gl-gles32 / glfw-android / openal-oboe）
+include/strata/    插件 ABI 与核心公共头文件
+app/               Android 瘦宿主（Surface、生命周期、探针按钮）
+test/host/         宿主侧无 Android 依赖的单元测试
+tools/             资产打包与 CI 校验脚本
 ```
 
-## 文档索引
+## 文档
 
-- [ADR 索引](docs/adr/README.md) — 15 条已接受决策
-- [模块边界](docs/architecture.md)
-- [路线图](docs/roadmap.md)
+设计文档（15 篇 ADR、架构、技术栈、路线图、JRE 引导、真机验收、版本规则）**不随仓库分发**，只在本机保存：
+
+```
+/sdcard/Download/DSH-Go/strata-docs/
+```
+
+仓库只保留代码、构建脚本与许可证文件。
 
 ## 关键约束（摘要）
 

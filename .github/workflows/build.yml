@@ -222,7 +222,7 @@ jobs:
             echo "pack.zip contains no shared objects"
           fi
 
-      # Version rule (docs/versioning.md): milestone from /VERSION, short commit
+      # Version rule (local doc: strata-docs/versioning.md): milestone from /VERSION, short commit
       # appended to the name, versionCode derived from the run number so every
       # build outranks the last one and installs over it.
       - name: compute version
