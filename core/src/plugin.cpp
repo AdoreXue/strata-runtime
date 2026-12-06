@@ -130,12 +130,31 @@ stratum_status plugin_load(const char* path, Plugin** out_plugin) {
         return STRATUM_E_INVALID_ARG;
     }
 
+    /* Two layouts, one rule (ADR-0012 §1, ADR-0013): with extractNativeLibs=false
+     * the app's libraries are mapped straight out of the APK and never appear in
+     * nativeLibraryDir, so the absolute path handed to us does not exist on disk.
+     * Try it first (extracted layout), then fall back to the bare soname, which
+     * the app linker namespace resolves from the APK itself. */
     void* library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    bool loaded_by_bare_name = false;
+    if (library == nullptr) {
+        const char* error = dlerror();
+        SLOGW("dlopen('%s') failed: %s; retrying by bare soname", path,
+              error != nullptr ? error : "?");
+        const char* slash = std::strrchr(path, '/');
+        const char* base = slash != nullptr ? slash + 1 : path;
+        library = dlopen(base, RTLD_NOW | RTLD_LOCAL);
+        loaded_by_bare_name = library != nullptr;
+        if (library != nullptr) {
+            SLOGI("plugin dlopen fell back to bare soname '%s' (jniLibs layout)", base);
+        }
+    }
     if (library == nullptr) {
         const char* error = dlerror();
         SLOGE("plugin rejected: dlopen('%s') failed: %s", path, error != nullptr ? error : "?");
         return STRATUM_E_IO;
     }
+    (void)loaded_by_bare_name;
 
     auto* query = reinterpret_cast<stratum_plugin_query_fn>(
         dlsym(library, STRATA_PLUGIN_QUERY_SYMBOL));

@@ -29,6 +29,10 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private TextView stats;
     private boolean runtimeReady;
     private boolean attached;
+    /** HotSpot can only be created once per process; remember it so the second
+     *  button press reuses the live VM instead of asking the core to boot twice
+     *  (which answers STRATUM_E_ALREADY_INITIALIZED, rc=-3). */
+    private volatile boolean jvmBooted;
     private long pluginHandle;
     private final Handler hud = new Handler(Looper.getMainLooper());
     private final Runnable hudTick = new Runnable() {
@@ -162,14 +166,25 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }, "strata-jre-boot").start();
     }
 
-    /** Unpacks both asset packs and boots HotSpot; returns the boot status code. */
+    /**
+     * Unpacks both asset packs and boots HotSpot; returns the boot status code.
+     * Idempotent: a live VM is never booted a second time, so the probe button
+     * works after the boot button (and vice versa).
+     */
     private int ensureJvm() throws java.io.IOException {
+        if (jvmBooted) {
+            return 0;
+        }
         JreInstaller.ensureClasses(this);
         java.io.File jreDir = JreInstaller.ensure(this);
         String classPath = new java.io.File(getFilesDir(), "classes").getAbsolutePath();
         int processors = Runtime.getRuntime().availableProcessors();
-        return NativeBridge.nativeBootJvm(
+        int rc = NativeBridge.nativeBootJvm(
                 jreDir.getAbsolutePath(), classPath, 1024, 256, processors);
+        if (rc == 0) {
+            jvmBooted = true;
+        }
+        return rc;
     }
 
     /**

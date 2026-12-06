@@ -438,8 +438,11 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeJvmInfo(
         if status != OK {
             return return_string(env, &format!("jvm: {}", status_name(status)));
         }
+        // One field per line: the debug host shows this text in a TextView and the
+        // phone screen reader truncates a long single line, which would hide
+        // java.home and libjvm during on-device acceptance.
         let text = format!(
-            "java.version={} java.home={} libjvm={}",
+            "java.version={}\njava.home={}\nlibjvm={}",
             cstr_array(&info.java_version),
             cstr_array(&info.java_home),
             cstr_array(&info.libjvm_path)

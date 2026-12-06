@@ -40,7 +40,7 @@
 
 1. 宿主用 PackageManager 拿到插件包的 `nativeLibraryDir` 与签名证书哈希，交给核心。
 2. 核心校验：路径 realpath 后必须位于 `/data/app/` 下且等于该包的 nativeLibraryDir；文件存在；ABI 匹配；sha256 与 manifest 一致；签名哈希与 manifest 一致（debug 构建可放宽）。
-3. `dlopen(RTLD_NOW | RTLD_LOCAL)`，只允许绝对路径，**禁止**从数据目录加载。
+3. `dlopen(RTLD_NOW | RTLD_LOCAL)`：先按绝对路径打开（`extractNativeLibs` 打开时的解压布局）；绝对路径不存在时**回退到裸 soname**（如 `libstratum_sample_triangle.so`），因为 `extractNativeLibs=false` 时插件的 .so 只存在于 APK 内、由 app linker namespace 直接从 APK 映射，`nativeLibraryDir` 里并没有这个文件（与 JVM 的 `jvm_locate_bare` 同一套规则，ADR-0012 §1）。仍然**禁止**从数据目录加载：回退只允许 APK jniLibs 的 soname。
 4. 符号审计（第 4 节）。
 5. 调 `stratum_plugin_query` 协商 ABI（ADR-0004 的 size + major/minor/patch 三级协商），失败给出明确原因。
 6. 按依赖 DAG 拓扑排序加载，检测环与版本冲突。

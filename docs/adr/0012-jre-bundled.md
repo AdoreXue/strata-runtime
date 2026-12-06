@@ -111,6 +111,10 @@ HotSpot 与 ART 都要接管 `SIGSEGV` / `SIGBUS` / `SIGFPE`：
 
 因此首版随包的是 **JRE 21**（MC 1.20.1 在 21 上可跑），17 的补丁适配单独排期，不挡主线。两者共用同一套加载逻辑，切换只是换一个 assets 目录。
 
+### 8. 一个进程只能有一个 JVM：宿主必须记住已经 boot 过
+
+HotSpot 在进程内只能创建一次（`JNI_CreateJavaVM` 第二次返回 `STRATUM_E_ALREADY_INITIALIZED`，rc=-3）。真机验收时点完「boot embedded jvm」再点「run probe main」，因为两个按钮各自调用了一次 `ensureJvm()`，第二次 boot 被拒，界面显示 `boot failed rc=-3`——JVM 其实已经在跑。修法是宿主侧把 `ensureJvm()` 做成幂等：首次成功 boot 后置 `jvmBooted=true`，后续按钮直接复用（`MainActivity.ensureJvm()`）。这不是 JVM 的缺陷，是宿主的生命周期责任：核心的 `jvm_boot` 明确返回 ALREADY_INITIALIZED 而不是崩溃，是契约正确的表现。
+
 ## 后果
 
 - 正面：无需网络、无需把可执行文件放数据目录，符合平台限制。
