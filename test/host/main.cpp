@@ -304,6 +304,8 @@ void test_log_file() {
     std::remove(path);
     log_set_file(path);
     SLOGI("host log file probe %d", 4242);
+    // The Rust shell mirrors its own failures through this C entry point.
+    strata_log_line(STRATUM_LOG_ERROR, "rust bridge probe");
     std::string written;
     if (FILE* in = std::fopen(path, "rb")) {
         char buffer[512];
@@ -314,6 +316,8 @@ void test_log_file() {
     }
     check("log file receives the line", written.find("host log file probe 4242") != std::string::npos,
           written);
+    check("rust log bridge reaches the same file",
+          written.find("rust bridge probe") != std::string::npos, written);
     log_set_file(nullptr);
     SLOGI("after close");
     std::printf("[PASS] log file mirror verified\n");

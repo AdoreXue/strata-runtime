@@ -83,10 +83,13 @@ struct AuditHit {
 
 bool audit_symbols(void* query_symbol, AuditHit* hit) {
     std::vector<std::string> imported;
-    if (!imported_symbols(query_symbol, &imported)) {
-        SLOGW("symbol audit: could not read the plugin dynamic section; skipping audit");
+    std::string reason;
+    if (!imported_symbols(query_symbol, &imported, &reason)) {
+        SLOGW("symbol audit: cannot read the plugin dynamic section (%s); skipping audit",
+              reason.empty() ? "unknown reason" : reason.c_str());
         return true; /* cannot read => cannot judge; ADR-0013 documents the limit */
     }
+    SLOGI("symbol audit: %zu imported symbol(s) checked", imported.size());
 
     for (const std::string& name : imported) {
         if (!in_list(name.c_str(), kForbiddenSymbols,

@@ -200,7 +200,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         }
     }
 
-    /** "strata 0.1.0-m2.<sha> (10042)": the build this APK came from. */
+    /** Shape: "strata 0.1.0-alpha.2 (10057)" -- channel.counter plus versionCode. */
     private String versionLabel() {
         try {
             android.content.pm.PackageInfo info =
