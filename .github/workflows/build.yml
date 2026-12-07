@@ -41,7 +41,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: run host tests
-        run: ./test/host/run.sh
+        # bash explicitly: the executable bit is not what this test is about, and
+        # a checkout that loses it should not read as a test failure.
+        run: bash ./test/host/run.sh
 
   native:
     name: native (arm64-v8a)
