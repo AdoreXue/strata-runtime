@@ -25,6 +25,7 @@ echo "== plugin fixtures =="
 
 echo "== core sources (EGL-free subset) =="
 SOURCES=(
+    "${here}/abi_shim.cpp"
     "${root}/core/src/log.cpp"
     "${root}/core/src/runtime.cpp"
     "${root}/core/src/stats.cpp"

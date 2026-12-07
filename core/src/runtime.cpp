@@ -161,7 +161,7 @@ const char* stratum_status_name(stratum_status status) {
     }
 }
 
-const char* stratum_runtime_abi_string(void) { return STRATA_ABI_STRING; }
+const char* stratum_runtime_abi_string_impl(void) { return STRATA_ABI_STRING; }
 
 }  // extern "C"
 
@@ -216,7 +216,7 @@ stratum_status stratum_runtime_init(const stratum_runtime_config* cfg) {
 
     state.initialized = true;
 
-    SLOGI("Strata runtime %s init: api=%d libdir=%s adpf=%s", stratum_runtime_abi_string(),
+    SLOGI("Strata runtime %s init: api=%d libdir=%s adpf=%s", stratum_runtime_abi_string_impl(),
           state.api_level, state.lib_dir.c_str(), state.adpf_available ? "yes" : "no");
     return STRATUM_OK;
 }

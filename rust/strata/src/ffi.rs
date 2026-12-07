@@ -74,6 +74,7 @@ extern "C" {
     // C++ core
     pub fn stratum_runtime_init(cfg: *const RuntimeConfig) -> i32;
     pub fn stratum_runtime_shutdown();
+    #[link_name = "stratum_runtime_abi_string_impl"]
     pub fn stratum_runtime_abi_string() -> *const c_char;
     pub fn stratum_runtime_caps(out_caps: *mut Caps) -> i32;
     pub fn stratum_status_name(status: i32) -> *const c_char;
@@ -83,11 +84,27 @@ extern "C" {
 
     pub fn stratum_presenter_create(window: *mut c_void, out: *mut u64) -> i32;
     pub fn stratum_presenter_set_clear_color(h: u64, r: f32, g: f32, b: f32, a: f32) -> i32;
+    #[link_name = "stratum_presenter_present_impl"]
     pub fn stratum_presenter_present(h: u64) -> i32;
+    // The presenter/frame-loop C ABI exported for libglfw.so (ADR-0016). The C++
+    // definitions carry an _impl suffix; the public names are #[no_mangle] wrappers
+    // in lib.rs so they land in libstrata.so's .dynsym.
+    #[link_name = "stratum_runtime_current_presenter_impl"]
+    pub fn stratum_runtime_current_presenter(out: *mut u64) -> i32;
+    #[link_name = "stratum_presenter_begin_frame_impl"]
+    pub fn stratum_presenter_begin_frame(h: u64) -> i32;
+    #[link_name = "stratum_presenter_get_size_impl"]
+    pub fn stratum_presenter_get_size(h: u64, out_w: *mut i32, out_h: *mut i32) -> i32;
+    #[link_name = "stratum_presenter_refresh_hz_impl"]
+    pub fn stratum_presenter_refresh_hz(h: u64, out_hz: *mut f32) -> i32;
+    #[link_name = "stratum_presenter_resize_impl"]
     pub fn stratum_presenter_resize(h: u64, width: i32, height: i32) -> i32;
     pub fn stratum_presenter_destroy(h: u64) -> i32;
+    #[link_name = "stratum_frame_loop_start_impl"]
     pub fn stratum_frame_loop_start(h: u64, target_fps: i32) -> i32;
+    #[link_name = "stratum_frame_loop_stop_impl"]
     pub fn stratum_frame_loop_stop() -> i32;
+    #[link_name = "stratum_frame_loop_stats_impl"]
     pub fn stratum_frame_loop_stats(out_stats: *mut FrameStats) -> i32;
 
     pub fn stratum_plugin_load(path: *const c_char, out_plugin: *mut u64) -> i32;

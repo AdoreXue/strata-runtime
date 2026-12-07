@@ -45,28 +45,13 @@ fn main() {
     println!("cargo:rustc-link-arg=-Wl,-soname,libstrata.so");
 
     // libglfw.so (ADR-0016 / G13) resolves the core's C ABI at dlopen time through
-    // libstrata.so's *dynamic* symbol table. rustc links the C++ core as a static
-    // archive with --exclude-libs,ALL, which hides every archive symbol from
-    // .dynsym even though STRATUM_API marks it visibility("default"). Naming each
-    // exported C entry point with --export-dynamic-symbol is the documented
-    // exemption: symbols named there are not hidden by --exclude-libs. Without
-    // this, loading libglfw.so fails with "cannot locate symbol
-    // stratum_runtime_abi_string". Keep this list in sync with the symbols
-    // compat/glfw actually imports (check: readelf --dyn-syms libglfw.so | grep UND).
-    for sym in [
-        "stratum_runtime_abi_string",
-        "stratum_runtime_current_presenter",
-        "stratum_presenter_begin_frame",
-        "stratum_presenter_resize",
-        "stratum_presenter_present",
-        "stratum_presenter_get_size",
-        "stratum_presenter_refresh_hz",
-        "stratum_frame_loop_start",
-        "stratum_frame_loop_stop",
-        "stratum_frame_loop_stats",
-    ] {
-        println!("cargo:rustc-link-arg=-Wl,--export-dynamic-symbol={sym}");
-    }
+    // libstrata.so's *dynamic* symbol table. --exclude-libs,ALL (which rustc applies
+    // to the C++ static archive) plus the cdylib version script hide every archive
+    // symbol, and neither --export-dynamic-symbol nor an extra --version-script can
+    // override that. The only reliable exemption is a #[no_mangle] Rust wrapper,
+    // which rustc always exports: the C++ definitions are renamed *_impl (see
+    // ffi.rs) and lib.rs provides the public stratum_* wrappers. Keep those in sync
+    // with what compat/glfw imports (readelf --dyn-syms libglfw.so | grep " UND ").
 
     // Rust is the outer shell; the C++ core is linked statically into libstrata.so.
     println!("cargo:rustc-link-lib=static=c++_static");

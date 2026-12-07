@@ -78,7 +78,7 @@ stratum_status stratum_presenter_create(void* native_window, stratum_handle* out
     return STRATUM_OK;
 }
 
-stratum_status stratum_presenter_resize(stratum_handle presenter, int32_t width, int32_t height) {
+stratum_status stratum_presenter_resize_impl(stratum_handle presenter, int32_t width, int32_t height) {
     PresentTarget* target = target_for(presenter);
     if (target == nullptr) {
         return STRATUM_E_STALE_HANDLE;
@@ -121,7 +121,7 @@ stratum_status stratum_presenter_set_clear_color(stratum_handle presenter, float
     return STRATUM_OK;
 }
 
-stratum_status stratum_presenter_present(stratum_handle presenter) {
+stratum_status stratum_presenter_present_impl(stratum_handle presenter) {
     PresentTarget* target = target_for(presenter);
     if (target == nullptr) {
         return STRATUM_E_STALE_HANDLE;
@@ -136,7 +136,7 @@ stratum_status stratum_presenter_present(stratum_handle presenter) {
     return status;
 }
 
-stratum_status stratum_presenter_begin_frame(stratum_handle presenter) {
+stratum_status stratum_presenter_begin_frame_impl(stratum_handle presenter) {
     PresentTarget* target = target_for(presenter);
     if (target == nullptr) {
         return STRATUM_E_STALE_HANDLE;
@@ -147,7 +147,7 @@ stratum_status stratum_presenter_begin_frame(stratum_handle presenter) {
     return target->sink.acquire(target->sink.self, target->frame_id);
 }
 
-stratum_status stratum_presenter_get_size(stratum_handle presenter, int32_t* out_width,
+stratum_status stratum_presenter_get_size_impl(stratum_handle presenter, int32_t* out_width,
                                           int32_t* out_height) {
     PresentTarget* target = target_for(presenter);
     if (target == nullptr) {
@@ -161,7 +161,7 @@ stratum_status stratum_presenter_get_size(stratum_handle presenter, int32_t* out
     return STRATUM_OK;
 }
 
-stratum_status stratum_presenter_refresh_hz(stratum_handle presenter, float* out_hz) {
+stratum_status stratum_presenter_refresh_hz_impl(stratum_handle presenter, float* out_hz) {
     PresentTarget* target = target_for(presenter);
     if (target == nullptr) {
         return STRATUM_E_STALE_HANDLE;
@@ -178,7 +178,7 @@ stratum_status stratum_presenter_refresh_hz(stratum_handle presenter, float* out
     return STRATUM_OK;
 }
 
-stratum_status stratum_runtime_current_presenter(stratum_handle* out_presenter) {
+stratum_status stratum_runtime_current_presenter_impl(stratum_handle* out_presenter) {
     if (out_presenter == nullptr) {
         return STRATUM_E_INVALID_ARG;
     }
@@ -211,19 +211,19 @@ stratum_status stratum_presenter_destroy(stratum_handle presenter) {
     return STRATUM_OK;
 }
 
-stratum_status stratum_frame_loop_start(stratum_handle presenter, int32_t target_fps) {
+stratum_status stratum_frame_loop_start_impl(stratum_handle presenter, int32_t target_fps) {
     if (target_for(presenter) == nullptr) {
         return STRATUM_E_STALE_HANDLE;
     }
     return frame_loop().start(presenter, target_fps);
 }
 
-stratum_status stratum_frame_loop_stop(void) {
+stratum_status stratum_frame_loop_stop_impl(void) {
     frame_loop().stop();
     return STRATUM_OK;
 }
 
-stratum_status stratum_frame_loop_stats(stratum_frame_stats* out_stats) {
+stratum_status stratum_frame_loop_stats_impl(stratum_frame_stats* out_stats) {
     if (out_stats == nullptr) {
         return STRATUM_E_INVALID_ARG;
     }

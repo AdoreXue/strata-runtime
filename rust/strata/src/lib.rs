@@ -511,3 +511,62 @@ fn install_panic_hook() {
         }));
     });
 }
+
+
+// ---- Exported C ABI for libglfw.so (ADR-0016) ------------------------------
+// rustc links the C++ core as a static archive with --exclude-libs,ALL and
+// emits a cdylib version script that only exports #[no_mangle] items. The C++
+// definitions therefore carry an _impl suffix (see ffi.rs), and these thin
+// #[no_mangle] wrappers are what actually lands in libstrata.so's .dynsym so
+// libglfw.so can resolve them at dlopen time. Keep this list in sync with what
+// compat/glfw imports (readelf --dyn-syms libglfw.so | grep " UND ").
+
+#[no_mangle]
+pub extern "C" fn stratum_runtime_abi_string() -> *const c_char {
+    unsafe { ffi::stratum_runtime_abi_string() }
+}
+
+#[no_mangle]
+pub extern "C" fn stratum_runtime_current_presenter(out: *mut u64) -> i32 {
+    unsafe { ffi::stratum_runtime_current_presenter(out) }
+}
+
+#[no_mangle]
+pub extern "C" fn stratum_presenter_begin_frame(h: u64) -> i32 {
+    unsafe { ffi::stratum_presenter_begin_frame(h) }
+}
+
+#[no_mangle]
+pub extern "C" fn stratum_presenter_resize(h: u64, width: i32, height: i32) -> i32 {
+    unsafe { ffi::stratum_presenter_resize(h, width, height) }
+}
+
+#[no_mangle]
+pub extern "C" fn stratum_presenter_present(h: u64) -> i32 {
+    unsafe { ffi::stratum_presenter_present(h) }
+}
+
+#[no_mangle]
+pub extern "C" fn stratum_presenter_get_size(h: u64, out_w: *mut i32, out_h: *mut i32) -> i32 {
+    unsafe { ffi::stratum_presenter_get_size(h, out_w, out_h) }
+}
+
+#[no_mangle]
+pub extern "C" fn stratum_presenter_refresh_hz(h: u64, out_hz: *mut f32) -> i32 {
+    unsafe { ffi::stratum_presenter_refresh_hz(h, out_hz) }
+}
+
+#[no_mangle]
+pub extern "C" fn stratum_frame_loop_start(h: u64, target_fps: i32) -> i32 {
+    unsafe { ffi::stratum_frame_loop_start(h, target_fps) }
+}
+
+#[no_mangle]
+pub extern "C" fn stratum_frame_loop_stop() -> i32 {
+    unsafe { ffi::stratum_frame_loop_stop() }
+}
+
+#[no_mangle]
+pub extern "C" fn stratum_frame_loop_stats(out_stats: *mut ffi::FrameStats) -> i32 {
+    unsafe { ffi::stratum_frame_loop_stats(out_stats) }
+}
