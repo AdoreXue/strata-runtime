@@ -39,6 +39,15 @@ SOURCES=(
 "${CXX}" "${CXXFLAGS[@]}" "${INCLUDES[@]}" \
     "${here}/main.cpp" "${SOURCES[@]}" -ldl -o "${out}/host_tests"
 
+echo "== glfw compat layer (against a stub presenter) =="
+# The layer ships as its own shared object, but its logic is plain C++: compile
+# it into a test binary and drive it with stub_strata.cpp.
+"${CXX}" "${CXXFLAGS[@]}" "${INCLUDES[@]}" \
+    -I"${root}/compat/glfw/include" -I"${root}/compat/glfw/src" \
+    "${here}/glfw_tests.cpp" "${here}/stub_strata.cpp" \
+    "${root}/compat/glfw/src/glfw_compat.cpp" -ldl -o "${out}/glfw_tests"
+
 echo "== run =="
 cd "${out}"
+./glfw_tests
 exec ./host_tests ./libstratum_fake_plugin.so ./libstratum_bad_plugin.so

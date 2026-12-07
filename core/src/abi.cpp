@@ -74,6 +74,7 @@ stratum_status stratum_presenter_create(void* native_window, stratum_handle* out
         return STRATUM_E_OUT_OF_MEMORY;
     }
     *out_presenter = handle;
+    rt().current_presenter = handle;
     return STRATUM_OK;
 }
 
@@ -126,13 +127,81 @@ stratum_status stratum_presenter_present(stratum_handle presenter) {
         return STRATUM_E_STALE_HANDLE;
     }
     frame_stats().note_present_request();
-    return present_target_present(target, 0);
+    const stratum_status status = present_target_present(target, 0);
+    if (status == STRATUM_OK) {
+        /* Host-driven loops have no frame loop to advance the id, but plugins
+         * still key their present_request on it (ADR-0004). */
+        ++target->frame_id;
+    }
+    return status;
+}
+
+stratum_status stratum_presenter_begin_frame(stratum_handle presenter) {
+    PresentTarget* target = target_for(presenter);
+    if (target == nullptr) {
+        return STRATUM_E_STALE_HANDLE;
+    }
+    if (target->sink.acquire == nullptr) {
+        return STRATUM_E_UNSUPPORTED;
+    }
+    return target->sink.acquire(target->sink.self, target->frame_id);
+}
+
+stratum_status stratum_presenter_get_size(stratum_handle presenter, int32_t* out_width,
+                                          int32_t* out_height) {
+    PresentTarget* target = target_for(presenter);
+    if (target == nullptr) {
+        return STRATUM_E_STALE_HANDLE;
+    }
+    if (out_width == nullptr || out_height == nullptr) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    *out_width = target->width;
+    *out_height = target->height;
+    return STRATUM_OK;
+}
+
+stratum_status stratum_presenter_refresh_hz(stratum_handle presenter, float* out_hz) {
+    PresentTarget* target = target_for(presenter);
+    if (target == nullptr) {
+        return STRATUM_E_STALE_HANDLE;
+    }
+    if (out_hz == nullptr) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    if (target->sink.query_refresh_hz != nullptr &&
+        target->sink.query_refresh_hz(target->sink.self, out_hz) == STRATUM_OK) {
+        target->refresh_hz = *out_hz;
+        return STRATUM_OK;
+    }
+    *out_hz = target->refresh_hz;
+    return STRATUM_OK;
+}
+
+stratum_status stratum_runtime_current_presenter(stratum_handle* out_presenter) {
+    if (out_presenter == nullptr) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    *out_presenter = STRATUM_HANDLE_NULL;
+    if (rt().current_presenter == STRATUM_HANDLE_NULL) {
+        return STRATUM_E_NOT_INITIALIZED;
+    }
+    if (target_for(rt().current_presenter) == nullptr) {
+        /* Destroyed behind our back; forget it instead of handing out a corpse. */
+        rt().current_presenter = STRATUM_HANDLE_NULL;
+        return STRATUM_E_NOT_INITIALIZED;
+    }
+    *out_presenter = rt().current_presenter;
+    return STRATUM_OK;
 }
 
 stratum_status stratum_presenter_destroy(stratum_handle presenter) {
     PresentTarget* target = target_for(presenter);
     if (target == nullptr) {
         return STRATUM_E_STALE_HANDLE;
+    }
+    if (rt().current_presenter == presenter) {
+        rt().current_presenter = STRATUM_HANDLE_NULL;
     }
     /* Detach before releasing the handle: the frame loop checks handle validity
      * every iteration and exits on its own (ADR-0003, A3). */

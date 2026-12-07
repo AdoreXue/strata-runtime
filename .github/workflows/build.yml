@@ -102,6 +102,38 @@ jobs:
           fi
           ls -lh out/jniLibs/arm64-v8a/
 
+      # The GLFW 3.3 compatibility layer (ADR-0016) is its own library so a host
+      # that never runs GLFW programs does not pay for it. It links against the
+      # core C ABI, which carries STRATUM_API so it survives -fvisibility=hidden,
+      # and it exports the GLFW API plus the bridge and nothing else.
+      - name: build libglfw.so
+        run: |
+          TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          OUT=out/jniLibs/arm64-v8a/libglfw.so
+          "${TOOLCHAIN}/aarch64-linux-android29-clang++" \
+            -std=c++17 -O2 -fPIC -shared -fvisibility=hidden -D_GLFW_BUILD_DLL \
+            -Wl,-z,max-page-size=16384 -Wl,-soname,libglfw.so \
+            -I include -I compat/glfw/include -I compat/glfw/src \
+            -o "$OUT" compat/glfw/src/glfw_compat.cpp compat/glfw/src/glfw_jni.cpp \
+            -L out/jniLibs/arm64-v8a -lstrata -llog
+          echo "--- exports beyond the GLFW API and the bridge (must be empty) ---"
+          leaks=$("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -E " T " \
+            | grep -vE " (glfw[A-Za-z0-9_]*|stratum_glfw_[A-Za-z0-9_]*|Java_top_next_strata_GlfwBridge_[A-Za-z0-9_]*)$" || true)
+          if [ -n "$leaks" ]; then
+            echo "$leaks"
+            echo "::error::libglfw.so exports symbols beyond the GLFW API and bridge"
+            exit 1
+          fi
+          echo "glfw functions: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -cE " T glfw[A-Za-z0-9_]*$")"
+          echo "bridge functions: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -cE " T stratum_glfw_[A-Za-z0-9_]*$")"
+          echo "jni entries: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -c " T Java_top_next_strata_GlfwBridge_")"
+          echo "--- imports ---"
+          "${TOOLCHAIN}/llvm-readobj" --needed-libs "$OUT"
+          # The layer must attach to the core the app already loaded, not a second
+          # copy: SONAME on both sides is what makes that resolution work.
+          "${TOOLCHAIN}/llvm-readobj" --needed-libs "$OUT" | grep -q "libstrata.so" \
+            || { echo "::error::libglfw.so does not depend on libstrata.so"; exit 1; }
+          ls -lh "$OUT"
       # The core is C++ compiled with the NDK's default (shared) libc++, so
       # libstrata.so carries a DT_NEEDED on libc++_shared.so. Nothing else
       # provides it: without this copy System.loadLibrary("strata") throws
@@ -114,7 +146,7 @@ jobs:
           # Android 15+ devices may use 16 KB pages; a 4 KB-aligned library is
           # rejected at load time.
           BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          for so in out/jniLibs/arm64-v8a/libstrata.so out/jniLibs/arm64-v8a/libstratum_sample_triangle.so out/jniLibs/arm64-v8a/libc++_shared.so; do
+          for so in out/jniLibs/arm64-v8a/libstrata.so out/jniLibs/arm64-v8a/libglfw.so out/jniLibs/arm64-v8a/libstratum_sample_triangle.so out/jniLibs/arm64-v8a/libc++_shared.so; do
             al=$("${BIN}/llvm-readelf" -lW "$so" | awk '/LOAD/{print $NF; exit}')
             echo "${so##*/} LOAD align=$al"
             [ "$al" = "0x4000" ] || { echo "::error::${so##*/} is not 16 KB aligned"; exit 1; }
@@ -128,7 +160,7 @@ jobs:
           BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           PLATFORM="libc.so libm.so libdl.so liblog.so libandroid.so libEGL.so libGLESv3.so libz.so libc++_shared.so"
           status=0
-          for so in out/jniLibs/arm64-v8a/libstrata.so out/jniLibs/arm64-v8a/libstratum_sample_triangle.so; do
+          for so in out/jniLibs/arm64-v8a/libstrata.so out/jniLibs/arm64-v8a/libglfw.so out/jniLibs/arm64-v8a/libstratum_sample_triangle.so; do
             echo "--- ${so##*/}"
             for need in $("${BIN}/llvm-readobj" --needed-libs "$so" | grep -oE 'SharedLibrary: \[[^]]+\]' | sed 's/.*\[//;s/\]//'); do
               if [ -f "out/jniLibs/arm64-v8a/$need" ]; then

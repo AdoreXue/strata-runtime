@@ -38,6 +38,12 @@ fn main() {
     }
     build.compile("strata_core");
 
+    // A stable SONAME matters here: libglfw.so carries a DT_NEEDED on the core,
+    // and the loader has to match it against the library the app already loaded
+    // (System.loadLibrary("strata")). Without it the linker records whatever
+    // path we happened to pass at link time.
+    println!("cargo:rustc-link-arg=-Wl,-soname,libstrata.so");
+
     // Rust is the outer shell; the C++ core is linked statically into libstrata.so.
     println!("cargo:rustc-link-lib=static=c++_static");
     println!("cargo:rustc-link-lib=log");

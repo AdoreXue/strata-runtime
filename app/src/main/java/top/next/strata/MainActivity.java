@@ -98,6 +98,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         probeButton.setOnClickListener(v -> runProbe());
         panel.addView(probeButton);
 
+        Button glfwButton = new Button(this);
+        glfwButton.setText("GLFW SELFTEST");
+        glfwButton.setOnClickListener(v -> runGlfwSelftest());
+        panel.addView(glfwButton);
+
         Button logButton = new Button(this);
         logButton.setText("SHOW LOG");
         logButton.setOnClickListener(v -> showLog());
@@ -127,6 +132,23 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         runtimeReady = rc == 0;
         Log.i(TAG, "nativeInit -> " + rc);
         status.setText("abi " + abi + "\ninit rc=" + rc);
+    }
+
+    /**
+     * Proves the GLFW compatibility layer works on this device: it loads
+     * libglfw.so and runs one whole GLFW cycle against the live presenter.
+     * Needs an attached surface (the presenter is what it draws into).
+     */
+    private void runGlfwSelftest() {
+        try {
+            int abi = GlfwBridge.nativeAbi();
+            String report = GlfwBridge.nativeSelftest();
+            status.setText("glfw abi " + abi + "\n" + report);
+            Log.i(TAG, "glfw selftest: " + report);
+        } catch (Throwable e) {
+            status.setText("glfw layer unavailable: " + e);
+            Log.e(TAG, "glfw selftest failed", e);
+        }
     }
 
     /** Shows the tail of files/strata.log: the device-side crash breadcrumb trail. */

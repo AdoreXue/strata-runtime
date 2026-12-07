@@ -29,6 +29,10 @@ struct RuntimeState {
     /* Which present sink backs the runtime; capability routing reports only the
      * features of this one (ADR-0006). */
     int32_t sink_kind = STRATUM_SINK_ANY;
+    /* The presenter most recently created. The GLFW compat layer (ADR-0016)
+     * wraps the host's surface instead of creating a second one, so it asks the
+     * core which presenter is live rather than being handed a handle. */
+    uint64_t current_presenter = STRATUM_HANDLE_NULL;
 };
 
 RuntimeState& rt();
