@@ -77,7 +77,28 @@ jobs:
         run: |
           cargo ndk -t arm64-v8a --platform 29 -o out/jniLibs build --release
           echo "--- exported symbols ---"
-          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D --defined-only out/jniLibs/arm64-v8a/libstrata.so | grep -E "Java_|stratum_" | head -40
+          NM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          "$NM" -D --defined-only out/jniLibs/arm64-v8a/libstrata.so | grep -E "Java_|stratum_" | head -40
+          # libglfw.so (ADR-0016) imports the core C ABI from libstrata.so at dlopen
+          # time. rustc links the C++ core as a static archive with --exclude-libs,ALL,
+          # which would hide those symbols unless build.rs names them via
+          # --export-dynamic-symbol. Assert the contract so a regression fails here
+          # instead of as a "cannot locate symbol" crash on the device.
+          missing=""
+          for sym in stratum_runtime_abi_string stratum_runtime_current_presenter \
+                     stratum_presenter_begin_frame stratum_presenter_resize \
+                     stratum_presenter_present stratum_presenter_get_size \
+                     stratum_presenter_refresh_hz stratum_frame_loop_start \
+                     stratum_frame_loop_stop stratum_frame_loop_stats; do
+            if ! "$NM" -D --defined-only out/jniLibs/arm64-v8a/libstrata.so | grep -qE " T ${sym}$"; then
+              missing="$missing $sym"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::libstrata.so does not export the C ABI libglfw needs:$missing"
+            exit 1
+          fi
+          echo "libglfw-facing C ABI symbols exported: ok"
           ls -lh out/jniLibs/arm64-v8a/
 
       # The sample plugin is a plugin, not part of the core: it is built as its own
