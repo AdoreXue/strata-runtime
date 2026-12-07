@@ -13,6 +13,14 @@ on:
         description: 'Version stamp written into assets/jre/version.txt'
         required: false
         default: 'none'
+      channel:
+        # Version channel (local doc: strata-docs/versioning.md). A plain Actions
+        # build is an -alpha.N snapshot; a release is -rc.N unless a release is
+        # explicitly the final x.y.z.
+        description: 'Version channel: alpha (build), rc (release), release (final x.y.z)'
+        type: choice
+        options: [alpha, rc, release]
+        default: alpha
       jre_libs:
         # Where the JRE's shared objects go. "both" ships them in jniLibs and in
         # the asset pack: the APK is ~18 MB larger but jvm_boot keeps its
@@ -222,16 +230,31 @@ jobs:
             echo "pack.zip contains no shared objects"
           fi
 
-      # Version rule (local doc: strata-docs/versioning.md): milestone from /VERSION, short commit
-      # appended to the name, versionCode derived from the run number so every
-      # build outranks the last one and installs over it.
+      # Version rule (local doc: strata-docs/versioning.md): /VERSION holds x.y.z and
+      # /VERSION-PRERELEASE the x of alpha.x / rc.x. A plain Actions build is
+      # x.y.z-alpha.N; a release is x.y.z-rc.N; the final x.y.z only when the
+      # channel input says so. versionCode still comes from the run number, because
+      # the counter only tracks what was published, not every rebuild, and the phone
+      # needs a strictly increasing code to install over the previous APK.
       - name: compute version
         run: |
           base="$(tr -d '[:space:]' < VERSION)"
-          short="${GITHUB_SHA::7}"
-          echo "STRATA_VERSION_NAME=${base}.${short}" >> "$GITHUB_ENV"
-          echo "STRATA_VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
-          echo "version ${base}.${short} ($((10000 + GITHUB_RUN_NUMBER)))"
+          counter="$(tr -d '[:space:]' < VERSION-PRERELEASE)"
+          channel="${{ inputs.channel }}"
+          channel="${channel:-alpha}"
+          echo "$base" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
+            || { echo "::error::VERSION must be x.y.z, got '$base'"; exit 1; }
+          echo "$counter" | grep -Eq '^[0-9]+$' \
+            || { echo "::error::VERSION-PRERELEASE must be a number, got '$counter'"; exit 1; }
+          if [ "$channel" = "release" ]; then
+            name="$base"
+          else
+            name="$base-$channel.$counter"
+          fi
+          code=$((10000 + GITHUB_RUN_NUMBER))
+          echo "STRATA_VERSION_NAME=$name" >> "$GITHUB_ENV"
+          echo "STRATA_VERSION_CODE=$code" >> "$GITHUB_ENV"
+          echo "version $name ($code) channel=$channel counter=$counter"
 
       - name: assembleDebug
         run: gradle :app:assembleDebug --no-daemon --stacktrace --warning-mode=summary

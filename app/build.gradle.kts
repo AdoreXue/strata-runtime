@@ -2,11 +2,22 @@ plugins {
     id("com.android.application")
 }
 
-// Version rule (local doc: strata-docs/versioning.md): the milestone lives in /VERSION, CI
-// appends the short commit to versionName and derives versionCode from the
-// workflow run number. A local build keeps the plain milestone string.
+// Version rule (local doc: strata-docs/versioning.md). /VERSION holds x.y.z and
+// /VERSION-PRERELEASE holds the x of the alpha.x / rc.x suffix:
+//   Actions build only        -> 0.1.0-alpha.N
+//   release, unless told      -> 0.1.0-rc.N
+//   only when asked for it    -> 0.1.0
+// CI passes the finished name in STRATA_VERSION_NAME. A local build falls back to
+// the alpha channel of the same files, so a local APK is recognisable but never
+// pretends to be a release.
+fun versionFile(name: String, fallback: String): String =
+    rootProject.file(name).let { if (it.exists()) it.readText().trim() else fallback }
+
 val versionBase: String = System.getenv("STRATA_VERSION_NAME")
-    ?: rootProject.file("VERSION").let { if (it.exists()) it.readText().trim() else "0.0.0-dev" }
+    ?: (versionFile("VERSION", "0.0.0") + "-alpha." + versionFile("VERSION-PRERELEASE", "0"))
+
+// versionCode must strictly increase for every build that should install over the
+// previous one; CI derives it from the run number.
 val versionNumber: Int = System.getenv("STRATA_VERSION_CODE")?.toIntOrNull() ?: 1
 
 // A checked-in debug key. AGP otherwise uses ~/.android/debug.keystore, which
