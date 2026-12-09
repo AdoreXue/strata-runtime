@@ -388,21 +388,30 @@ jobs:
         run: |
           base="$(tr -d '[:space:]' < VERSION)"
           prerelease="$(tr -d '[:space:]' < VERSION-PRERELEASE)"
+          baseline="$(tr -d '[:space:]' < VERSION-BASELINE)"
           channel="${{ inputs.channel }}"
           channel="${channel:-alpha}"
           echo "$base" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
             || { echo "::error::VERSION must be x.y.z, got '$base'"; exit 1; }
           echo "$prerelease" | grep -Eq '^[0-9]+$' \
             || { echo "::error::VERSION-PRERELEASE must be a number, got '$prerelease'"; exit 1; }
+          echo "$baseline" | grep -Eq '^[0-9]+$' \
+            || { echo "::error::VERSION-BASELINE must be a number, got '$baseline'"; exit 1; }
           code=$((10000 + GITHUB_RUN_NUMBER))
           if [ "$channel" = "release" ]; then
             name="$base"
+            counter=-1
           elif [ "$channel" = "alpha" ]; then
-            # The alpha counter IS the build number (alpha.<run> == code - 10000),
-            # so versionName and versionCode can never drift apart and nobody has
-            # to bump VERSION-PRERELEASE by hand. VERSION-PRERELEASE now only
-            # carries the rc counter.
-            counter=$((code - 10000))
+            # The alpha counter counts builds of THIS version line: it is the run
+            # number minus VERSION-BASELINE, the run at which the line started.
+            # Bumping VERSION therefore restarts at alpha.1 without any hand
+            # editing of a counter, while versionCode keeps growing on its own
+            # (10000 + run) so the phone always accepts the install.
+            counter=$((GITHUB_RUN_NUMBER - baseline))
+            if [ "$counter" -lt 1 ]; then
+              echo "::error::VERSION-BASELINE=$baseline is ahead of run $GITHUB_RUN_NUMBER; run tools/bump_version.py --new-line after changing VERSION"
+              exit 1
+            fi
             name="$base-alpha.$counter"
           else
             counter="$prerelease"
