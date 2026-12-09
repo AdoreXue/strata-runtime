@@ -103,6 +103,11 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         glfwButton.setOnClickListener(v -> runGlfwSelftest());
         panel.addView(glfwButton);
 
+        Button glButton = new Button(this);
+        glButton.setText("GL SELFTEST (path A)");
+        glButton.setOnClickListener(v -> runGlSelftest());
+        panel.addView(glButton);
+
         Button logButton = new Button(this);
         logButton.setText("SHOW LOG");
         logButton.setOnClickListener(v -> showLog());
@@ -148,6 +153,23 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         } catch (Throwable e) {
             status.setText("glfw layer unavailable: " + e);
             Log.e(TAG, "glfw selftest failed", e);
+        }
+    }
+
+    /**
+     * Proves the OpenGL path A layer works on this device: libGL.so forwards the
+     * desktop GL 3.3 command set to the driver's GLES 3.x, so one full desktop
+     * frame must reach the screen through the core's presenter. Needs an attached
+     * surface, because the presenter is what the layer draws into.
+     */
+    private void runGlSelftest() {
+        try {
+            String report = GlBridge.nativeSelftest();
+            status.setText(report + "\n" + GlBridge.nativeSummary());
+            Log.i(TAG, "gl selftest: " + report);
+        } catch (Throwable e) {
+            status.setText("gl layer unavailable: " + e);
+            Log.e(TAG, "gl selftest failed", e);
         }
     }
 

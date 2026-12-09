@@ -157,6 +157,48 @@ jobs:
           "${TOOLCHAIN}/llvm-readobj" --needed-libs "$OUT" | grep -q "libstrata.so" \
             || { echo "::error::libglfw.so does not depend on libstrata.so"; exit 1; }
           ls -lh "$OUT"
+      # OpenGL path A (ADR-0009): a desktop-shaped libGL that forwards the GL 3.3
+      # core command set to the driver's GLES 3.x, with shims where the two differ.
+      # The command table is generated from the Khronos registry by
+      # tools/gen_gl_exports.py - 344 commands, never hand-written.
+      - name: build libGL.so
+        run: |
+          TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          OUT=out/jniLibs/arm64-v8a/libGL.so
+          python3 tools/gen_gl_exports.py
+          "${TOOLCHAIN}/aarch64-linux-android29-clang" \
+            -std=c11 -O2 -fPIC -shared -fvisibility=hidden \
+            -Wl,-z,max-page-size=16384 -Wl,-soname,libGL.so \
+            -I compat/gl/generated -I compat/gl/src -I include \
+            -o "$OUT" compat/gl/generated/gl_table.c compat/gl/src/gl_core.c \
+              compat/gl/src/gl_interpose.c compat/gl/src/gl_smoke.c compat/gl/src/gl_jni.c \
+            -ldl -llog
+          echo "--- exported command set ---"
+          want=$(wc -l < compat/gl/generated/gl_manifest.txt)
+          got=$("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -cE " T gl[A-Z][A-Za-z0-9_]*$" || true)
+          echo "gl commands exported: $got (manifest: $want)"
+          if [ "$got" -ne "$want" ]; then
+            echo "::error::libGL.so exports $got commands, the manifest lists $want"
+            exit 1
+          fi
+          leaks=$("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -E " T " \
+            | grep -vE " (gl[A-Z][A-Za-z0-9_]*|stratum_gl_[A-Za-z0-9_]*|Java_top_next_strata_GlBridge_[A-Za-z0-9_]*)$" || true)
+          if [ -n "$leaks" ]; then
+            echo "$leaks"
+            echo "::error::libGL.so exports symbols beyond the command set and the bridge"
+            exit 1
+          fi
+          echo "bridge functions: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -cE " T stratum_gl_[A-Za-z0-9_]*$")"
+          echo "jni entries: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -c " T Java_top_next_strata_GlBridge_")"
+          # The core owns the swap point. A libGL that imported a presentation
+          # symbol could swap behind the frame loop's back (ADR-0003).
+          if "${TOOLCHAIN}/llvm-nm" -D --undefined-only "$OUT" | grep -qE "eglSwapBuffers|eglCreateWindowSurface|ANativeWindow_"; then
+            echo "::error::libGL.so imports a presentation symbol; presentation belongs to the core"
+            exit 1
+          fi
+          echo "--- imports ---"
+          "${TOOLCHAIN}/llvm-readobj" --needed-libs "$OUT"
+          ls -lh "$OUT"
       # The core is C++ compiled with the NDK's default (shared) libc++, so
       # libstrata.so carries a DT_NEEDED on libc++_shared.so. Nothing else
       # provides it: without this copy System.loadLibrary("strata") throws
@@ -169,7 +211,7 @@ jobs:
           # Android 15+ devices may use 16 KB pages; a 4 KB-aligned library is
           # rejected at load time.
           BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          for so in out/jniLibs/arm64-v8a/libstrata.so out/jniLibs/arm64-v8a/libglfw.so out/jniLibs/arm64-v8a/libstratum_sample_triangle.so out/jniLibs/arm64-v8a/libc++_shared.so; do
+          for so in out/jniLibs/arm64-v8a/libstrata.so out/jniLibs/arm64-v8a/libglfw.so out/jniLibs/arm64-v8a/libGL.so out/jniLibs/arm64-v8a/libstratum_sample_triangle.so out/jniLibs/arm64-v8a/libc++_shared.so; do
             al=$("${BIN}/llvm-readelf" -lW "$so" | awk '/LOAD/{print $NF; exit}')
             echo "${so##*/} LOAD align=$al"
             [ "$al" = "0x4000" ] || { echo "::error::${so##*/} is not 16 KB aligned"; exit 1; }
@@ -183,7 +225,7 @@ jobs:
           BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           PLATFORM="libc.so libm.so libdl.so liblog.so libandroid.so libEGL.so libGLESv3.so libz.so libc++_shared.so"
           status=0
-          for so in out/jniLibs/arm64-v8a/libstrata.so out/jniLibs/arm64-v8a/libglfw.so out/jniLibs/arm64-v8a/libstratum_sample_triangle.so; do
+          for so in out/jniLibs/arm64-v8a/libstrata.so out/jniLibs/arm64-v8a/libglfw.so out/jniLibs/arm64-v8a/libGL.so out/jniLibs/arm64-v8a/libstratum_sample_triangle.so; do
             echo "--- ${so##*/}"
             for need in $("${BIN}/llvm-readobj" --needed-libs "$so" | grep -oE 'SharedLibrary: \[[^]]+\]' | sed 's/.*\[//;s/\]//'); do
               if [ -f "out/jniLibs/arm64-v8a/$need" ]; then
