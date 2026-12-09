@@ -518,7 +518,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/make_native_pack.py --libs out/native/arm64-v8a --out out/pack
-          sha256sum -c out/pack/strata-native-arm64-v8a.zip.sha256
+          # the .sha256 file names the archive by basename, so check it from its own directory
+          ( cd out/pack && sha256sum -c strata-native-arm64-v8a.zip.sha256 )
 
       - name: publish the release
         env:
