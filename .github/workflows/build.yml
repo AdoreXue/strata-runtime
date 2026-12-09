@@ -171,7 +171,8 @@ jobs:
             -Wl,-z,max-page-size=16384 -Wl,-soname,libGL.so \
             -I compat/gl/generated -I compat/gl/src -I include \
             -o "$OUT" compat/gl/generated/gl_table.c compat/gl/src/gl_core.c \
-              compat/gl/src/gl_interpose.c compat/gl/src/gl_smoke.c compat/gl/src/gl_jni.c \
+              compat/gl/src/gl_interpose.c compat/gl/src/gl_emul.c compat/gl/src/gl_smoke.c \
+              compat/gl/src/gl_jni.c \
             -L out/jniLibs/arm64-v8a -Wl,--no-as-needed -lstrata -Wl,--as-needed \
             -Wl,-rpath-link,out/jniLibs/arm64-v8a \
             -ldl -llog
@@ -227,6 +228,44 @@ jobs:
             echo "${so##*/} LOAD align=$al"
             [ "$al" = "0x4000" ] || { echo "::error::${so##*/} is not 16 KB aligned"; exit 1; }
           done
+
+      # bionic resolves a library's undefined function and data symbols eagerly
+      # at dlopen time (the layer links with BIND_NOW), so a symbol nothing
+      # provides kills the whole layer on a phone with
+      #   cannot locate symbol "..." referenced by .../libGL.so
+      # rather than failing at the first call. A source file left out of the
+      # link shows up here and nowhere else: that is how the missing
+      # compat/gl/src/gl_emul.c reached the device as an UnsatisfiedLinkError.
+      - name: check unresolved symbols
+        run: |
+          BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          JNI=out/jniLibs/arm64-v8a
+          SYS="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/29"
+          # Everything our own packaged libraries define.
+          for so in "$JNI"/*.so; do
+            "${BIN}/llvm-nm" -D --defined-only "$so" | awk '{print $NF}' | sed 's/[@].*//'
+          done | sort -u > /tmp/ours.txt
+          # Everything the platform provides at the minSdk level.
+          for lib in libc.so libm.so libdl.so liblog.so libandroid.so libEGL.so libGLESv3.so libz.so; do
+            [ -f "${SYS}/${lib}" ] && "${BIN}/llvm-nm" -D --defined-only "${SYS}/${lib}" | awk '{print $NF}' | sed 's/[@].*//'
+          done | sort -u > /tmp/platform.txt
+          status=0
+          for so in libstrata.so libglfw.so libGL.so libstratum_sample_triangle.so; do
+            "${BIN}/llvm-nm" -D --undefined-only "${JNI}/${so}" | awk '$1=="U"{print $NF}' \
+              | sed 's/[@].*//' | sort -u > /tmp/und.txt
+            miss=$(comm -23 /tmp/und.txt /tmp/ours.txt | comm -23 - /tmp/platform.txt)
+            if [ -n "$miss" ]; then
+              echo "--- ${so} imports symbols nothing provides:"
+              echo "$miss"
+              status=1
+            else
+              echo "ok   ${so}: every import is provided"
+            fi
+          done
+          if [ "$status" -ne 0 ]; then
+            echo "::error::a shipped library imports a symbol no packaged or platform library defines"
+            exit 1
+          fi
 
       # Whatever our own libraries import must be in the APK or provided by the
       # platform. This is the check that would have caught the missing
