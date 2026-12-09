@@ -7,6 +7,7 @@
 #include "gl_shim_api.h"
 
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 static void mark(const char* name) { strata_gl_slow(name); }
