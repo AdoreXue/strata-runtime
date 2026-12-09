@@ -15,8 +15,9 @@ on:
         default: 'none'
       channel:
         # Version channel (local doc: strata-docs/versioning.md). A plain Actions
-        # build is an -alpha.N snapshot; a release is -rc.N unless a release is
-        # explicitly the final x.y.z.
+        # build is an -alpha.<run> snapshot whose counter is the run number itself;
+        # an rc release uses the VERSION-PRERELEASE counter, and 'release' is the
+        # final x.y.z.
         description: 'Version channel: alpha (build), rc (release), release (final x.y.z)'
         type: choice
         options: [alpha, rc, release]
