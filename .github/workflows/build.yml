@@ -31,6 +31,13 @@ on:
         type: choice
         options: [both, jni, assets]
         default: both
+      native_tag:
+        # When set, the native job's shared objects are also published as a
+        # release asset a launcher can consume (strata-native-arm64-v8a.zip).
+        # Empty means "build only", so ordinary pushes stay quiet.
+        description: 'Release tag for the native pack (empty = do not publish)'
+        required: false
+        default: ''
 
 jobs:
   # Host tests exercise the EGL-free core (present sink abstraction, frame loop,
@@ -488,3 +495,46 @@ jobs:
 
       # No release is published: the APK is delivered through the
       # strata-debug-apk artifact above and copied to the phone by hand.
+  # The launcher is a separate repository and a separate package name, so it
+  # cannot take .so files out of this repository's actions artifacts: it needs a
+  # release asset it can download without a token. This job repackages exactly
+  # what the native job produced (no second build) and publishes it under a tag.
+  native-release:
+    name: publish native pack
+    needs: native
+    if: inputs.native_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: strata-native
+          path: out/native
+
+      - name: assemble strata-native-arm64-v8a.zip
+        run: |
+          set -euo pipefail
+          python3 tools/make_native_pack.py --libs out/native/arm64-v8a --out out/pack
+          sha256sum -c out/pack/strata-native-arm64-v8a.zip.sha256
+
+      - name: publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.native_tag }}
+        run: |
+          set -euo pipefail
+          zip=out/pack/strata-native-arm64-v8a.zip
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${zip}" "${zip}.sha256" --clobber
+            echo "uploaded to the existing release ${TAG}"
+          else
+            gh release create "${TAG}" "${zip}" "${zip}.sha256" \
+              --title "${TAG}" \
+              --notes "Strata core for arm64-v8a: libstrata.so, libGL.so (path A), libglfw.so, libc++_shared.so and the headers a launcher compiles against. Built from ${GITHUB_SHA} by run ${GITHUB_RUN_ID}." \
+              --latest=false
+            echo "created release ${TAG}"
+          fi
+
