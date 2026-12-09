@@ -21,6 +21,20 @@
 #include <strata/glfw_bridge.h>
 #include <strata/strata.h>
 
+extern "C" {
+int glfwGetPlatform(void);
+int glfwPlatformSupported(int platform);
+void glfwInitAllocator(const void* allocator);
+void glfwInitVulkanLoader(void* loader);
+void glfwFreeCallbacks(GLFWwindow* window);
+void* glfwGetWin32Window(GLFWwindow* window);
+void* glfwGetWaylandDisplay(void);
+void* glfwGetEGLDisplay(void);
+const char* glfwGetX11SelectionString(void);
+void* glfwGetX11Display(void);
+unsigned long glfwGetX11Window(GLFWwindow* window);
+}
+
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -333,6 +347,36 @@ int main() {
           "cursor_moves=" + std::to_string(g_cap.cursor_moves));
     check("the excess is counted as dropped", stratum_glfw_dropped_events() == 389,
           "dropped=" + std::to_string(stratum_glfw_dropped_events()));
+
+
+    /* --- what LWJGL looks up when its GLFW class initialises ------------- */
+
+    /* LWJGL resolves every GLFW entry point by name at class initialisation:
+     * a missing one is UnsatisfiedLinkError before a frame is drawn, and a
+     * plausible fake (a made-up X11 display, say) ends the program later when
+     * something actually uses it. The layer therefore exports all of them and
+     * answers the native accessors of platforms it does not have with NULL. */
+    check("glfwGetPlatform reports no real platform", glfwGetPlatform() == 0x00050005,
+          std::to_string(glfwGetPlatform()));
+    check("glfwPlatformSupported is false for X11", glfwPlatformSupported(0x00050004) == GLFW_FALSE,
+          std::to_string(glfwPlatformSupported(0x00050004)));
+    check("the X11 display accessor is NULL", glfwGetX11Display() == nullptr);
+    check("the X11 selection is NULL", glfwGetX11SelectionString() == nullptr);
+    check("the EGL display accessor is NULL (the core owns EGL)", glfwGetEGLDisplay() == nullptr);
+    check("the X11 window accessor is 0", glfwGetX11Window(window) == 0,
+          std::to_string(glfwGetX11Window(window)));
+    check("the Win32 window accessor is NULL", glfwGetWin32Window(window) == nullptr);
+    check("the Wayland display accessor is NULL", glfwGetWaylandDisplay() == nullptr);
+    glfwInitAllocator(nullptr);
+    glfwInitVulkanLoader(nullptr);
+    check("InitAllocator and InitVulkanLoader are harmless", true, "called");
+
+    /* GLFW 3.4 helper: clear every callback, keep the window. */
+    glfwFreeCallbacks(window);
+    check("FreeCallbacks keeps the window current", glfwGetCurrentContext() == window);
+    glfwGetWindowSize(window, &width, &height);
+    check("FreeCallbacks keeps the window alive", width > 0 && height > 0,
+          std::to_string(width) + "x" + std::to_string(height));
 
     /* --- teardown ------------------------------------------------------- */
 

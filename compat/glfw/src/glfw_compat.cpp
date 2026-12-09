@@ -1700,4 +1700,175 @@ int32_t stratum_glfw_selftest(char* out_text, int32_t out_size) {
     return 0;
 }
 
+/* ----------------------- other platforms, and GLFW 3.4 extras: safe stubs */
+
+/* LWJGL resolves every one of these by name when org.lwjgl.glfw.GLFW
+ * initialises, so a missing symbol ends the process before the game has drawn
+ * anything; a wrong return value (say a made-up X11 display) would end it
+ * later. Desktop GLFW answers the native accessors of a platform it was not
+ * built for with NULL and no error, and that is what a probing program expects:
+ * nothing here reports an error, because asking is not a failure.
+ *
+ * glfwGetPlatform reports a value no real platform has (GLFW 3.4 gives the
+ * null platform 0x00050005), and glfwPlatformSupported says yes to nothing, so
+ * a program that switches on the platform takes its unknown branch instead of
+ * believing it is on X11. */
+const int kStubPlatformNull = 0x00050005;
+
+__attribute__((visibility("default"))) int glfwGetPlatform(void) { return kStubPlatformNull; }
+
+__attribute__((visibility("default"))) int glfwPlatformSupported(int platform) {
+    (void)platform;
+    return GLFW_FALSE;
+}
+
+__attribute__((visibility("default"))) void glfwInitAllocator(const void* allocator) { (void)allocator; }
+
+__attribute__((visibility("default"))) void glfwInitVulkanLoader(void* loader) { (void)loader; }
+
+/* GLFW 3.4 helper: forget the callbacks registered on this window without
+ * destroying it. Clearing all of them is exactly what the desktop function
+ * does, and our window only ever carries callbacks. */
+__attribute__((visibility("default"))) void glfwFreeCallbacks(GLFWwindow* window) {
+    if (window == nullptr) {
+        return;
+    }
+    glfwSetWindowSizeCallback(window, nullptr);
+    glfwSetWindowPosCallback(window, nullptr);
+    glfwSetWindowCloseCallback(window, nullptr);
+    glfwSetWindowRefreshCallback(window, nullptr);
+    glfwSetWindowFocusCallback(window, nullptr);
+    glfwSetWindowIconifyCallback(window, nullptr);
+    glfwSetWindowMaximizeCallback(window, nullptr);
+    glfwSetFramebufferSizeCallback(window, nullptr);
+    glfwSetWindowContentScaleCallback(window, nullptr);
+    glfwSetKeyCallback(window, nullptr);
+    glfwSetCharCallback(window, nullptr);
+    glfwSetCharModsCallback(window, nullptr);
+    glfwSetMouseButtonCallback(window, nullptr);
+    glfwSetCursorPosCallback(window, nullptr);
+    glfwSetCursorEnterCallback(window, nullptr);
+    glfwSetScrollCallback(window, nullptr);
+    glfwSetDropCallback(window, nullptr);
+}
+
+__attribute__((visibility("default"))) void glfwAttachWin32Window(GLFWwindow* window) { (void)window; }
+
+__attribute__((visibility("default"))) void* glfwGetWin32Window(GLFWwindow* window) {
+    (void)window;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) void* glfwGetWGLContext(GLFWwindow* window) {
+    (void)window;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) const char* glfwGetWin32Adapter(GLFWmonitor* monitor) {
+    (void)monitor;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) const char* glfwGetWin32Monitor(GLFWmonitor* monitor) {
+    (void)monitor;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) void* glfwGetX11Display(void) { return nullptr; }
+
+__attribute__((visibility("default"))) unsigned long glfwGetX11Window(GLFWwindow* window) {
+    (void)window;
+    return 0;
+}
+
+__attribute__((visibility("default"))) void* glfwGetGLXContext(GLFWwindow* window) {
+    (void)window;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) unsigned long glfwGetGLXWindow(GLFWwindow* window) {
+    (void)window;
+    return 0;
+}
+
+__attribute__((visibility("default"))) void* glfwGetGLXFBConfig(GLFWwindow* window) {
+    (void)window;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) unsigned long glfwGetX11Adapter(GLFWmonitor* monitor) {
+    (void)monitor;
+    return 0;
+}
+
+__attribute__((visibility("default"))) unsigned long glfwGetX11Monitor(GLFWmonitor* monitor) {
+    (void)monitor;
+    return 0;
+}
+
+__attribute__((visibility("default"))) const char* glfwGetX11SelectionString(void) { return nullptr; }
+
+__attribute__((visibility("default"))) void glfwSetX11SelectionString(const char* string) {
+    (void)string;
+}
+
+__attribute__((visibility("default"))) void* glfwGetCocoaWindow(GLFWwindow* window) {
+    (void)window;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) void* glfwGetCocoaMonitor(GLFWmonitor* monitor) {
+    (void)monitor;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) void* glfwGetNSGLContext(GLFWwindow* window) {
+    (void)window;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) void* glfwGetEGLDisplay(void) { return nullptr; }
+
+__attribute__((visibility("default"))) void* glfwGetEGLContext(GLFWwindow* window) {
+    (void)window;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) void* glfwGetEGLSurface(GLFWwindow* window) {
+    (void)window;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) void* glfwGetEGLConfig(GLFWwindow* window) {
+    (void)window;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) void* glfwGetOSMesaContext(GLFWwindow* window) {
+    (void)window;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) void* glfwGetOSMesaColorBuffer(GLFWwindow* window) {
+    (void)window;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) void* glfwGetOSMesaDepthBuffer(GLFWwindow* window) {
+    (void)window;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) void* glfwGetWaylandDisplay(void) { return nullptr; }
+
+__attribute__((visibility("default"))) void* glfwGetWaylandMonitor(GLFWmonitor* monitor) {
+    (void)monitor;
+    return nullptr;
+}
+
+__attribute__((visibility("default"))) void* glfwGetWaylandWindow(GLFWwindow* window) {
+    (void)window;
+    return nullptr;
+}
+
 }  // extern "C"

@@ -168,6 +168,24 @@ jobs:
           echo "glfw functions: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -cE " T glfw[A-Za-z0-9_]*$")"
           echo "bridge functions: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -cE " T stratum_glfw_[A-Za-z0-9_]*$")"
           echo "jni entries: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -c " T Java_top_next_strata_GlfwBridge_")"
+          echo "--- every function LWJGL 3.3.1 looks up must exist ---"
+          # LWJGL does not link against libglfw: it resolves each name with
+          # libffi when org.lwjgl.glfw.GLFW initialises, so a name that is not
+          # exported is UnsatisfiedLinkError on the device before the first frame.
+          # compat/glfw/glfw-required.txt is the list taken out of the jar.
+          "${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | awk '$2 == "T" { print $3 }' \
+            | sort -u > /tmp/glfw-exports.txt
+          missing_glfw=""
+          while read -r glfw_name; do
+            case "$glfw_name" in ""|"#"*) continue ;; esac
+            grep -qxF "$glfw_name" /tmp/glfw-exports.txt \
+              || missing_glfw="$missing_glfw $glfw_name"
+          done < compat/glfw/glfw-required.txt
+          if [ -n "$missing_glfw" ]; then
+            echo "::error::libglfw.so is missing functions LWJGL looks up:$missing_glfw"
+            exit 1
+          fi
+          echo "libglfw.so exports every function LWJGL 3.3.1 looks up: ok"
           echo "--- imports ---"
           "${TOOLCHAIN}/llvm-readobj" --needed-libs "$OUT"
           # The layer must attach to the core the app already loaded, not a second
