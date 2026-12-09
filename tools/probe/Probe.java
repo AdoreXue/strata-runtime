@@ -1,4 +1,4 @@
-package top.next.strata.probe;
+package com.strata.core.probe;
 
 import java.io.File;
 import java.io.FileOutputStream;

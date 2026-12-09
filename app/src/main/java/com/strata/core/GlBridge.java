@@ -1,4 +1,4 @@
-package top.next.strata;
+package com.strata.core;
 
 /**
  * Entry point of the OpenGL path A layer (libGL.so, ADR-0009).

@@ -1,5 +1,5 @@
 {
-  "id": "top.next.strata.sample.triangle",
+  "id": "com.strata.core.sample.triangle",
   "name": "Sample Triangle",
   "version": "1.0.0",
   "abi": "1.0.0",

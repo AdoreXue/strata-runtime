@@ -18,7 +18,7 @@
 extern "C" {
 
 JNIEXPORT jstring JNICALL
-Java_top_next_strata_GlfwBridge_nativeSelftest(JNIEnv* env, jclass cls) {
+Java_com_strata_core_GlfwBridge_nativeSelftest(JNIEnv* env, jclass cls) {
     (void)cls;
     if (env == nullptr) {
         return nullptr;
@@ -33,7 +33,7 @@ Java_top_next_strata_GlfwBridge_nativeSelftest(JNIEnv* env, jclass cls) {
 }
 
 JNIEXPORT jint JNICALL
-Java_top_next_strata_GlfwBridge_nativeAbi(JNIEnv* env, jclass cls) {
+Java_com_strata_core_GlfwBridge_nativeAbi(JNIEnv* env, jclass cls) {
     (void)env;
     (void)cls;
     return 1;

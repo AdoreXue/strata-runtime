@@ -1,7 +1,7 @@
 //! Host-facing C ABI (ADR-0019).
 //!
 //! A host application that is *not* this module's Java class cannot call
-//! `Java_top_next_strata_*`: those symbols are bound to a package name. So the
+//! `Java_com_strata_core_*`: those symbols are bound to a package name. So the
 //! launch surface a launcher APK needs is exported here as plain C functions,
 //! which any JNI `dlsym` or `System.load` + `RegisterNatives`-free path can reach.
 //!

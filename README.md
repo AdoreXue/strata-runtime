@@ -59,12 +59,24 @@ tools/             资产打包与 CI 校验脚本
 
 | 项 | 定案 |
 |---|---|
-| 包名 / 前缀 / 产物 | top.next.strata / strata_ / libstrata.so |
+| 包名 / 前缀 / 产物 | com.strata.core / strata_ / libstrata.so |
 | ABI | arm64-v8a 单架构 |
 | minSdk | 29 |
 | MC 目标 | 1.20.1 先验，架构兼容 1.21.x |
 | JRE | 随 APK 分发（JDK 17 / 21 并存） |
 | 许可证 | GPL-3.0-only + 插件例外 |
+
+### 应用标识
+
+| 实体 | 标识 |
+|---|---|
+| 内核调试 App（本仓库 app 模块） | `com.strata.core` |
+| 内核 C ABI 前缀 | `stratum_`（与包名无关，见 ADR-0019） |
+| 内核 JNI 入口（只服务调试 App） | `Java_com_strata_core_NativeBridge_*` |
+| 样例插件 | `com.strata.core.sample.triangle` |
+| 启动器（独立仓库） | `com.strata.launcher` |
+
+改包名时要同时改四处：`app/build.gradle.kts` 的 `namespace` 与 `applicationId`、`app/src/main/java` 下的目录与 `package` 语句、`rust/strata/src/lib.rs` 与 `compat/*/src/*_jni.*` 里的 `Java_*` 符号名、`.github/workflows/build.yml` 里的符号断言。改 `applicationId` 等于换了一个 App：旧的 `top.next.strata` 不会被覆盖，需先卸载。
 
 ## 许可
 

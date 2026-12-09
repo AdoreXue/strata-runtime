@@ -103,7 +103,7 @@ def main():
         "name": "strata-native",
         "abi": ABI,
         "abiVersion": version,
-        "package": "top.next.strata",
+        "package": "com.strata.core",
         "apiLevel": 29,
         "notes": {
             "load": "System.loadLibrary(\"strata\"), then stratum_runtime_init, "

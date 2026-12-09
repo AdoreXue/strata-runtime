@@ -1,4 +1,4 @@
-package top.next.strata;
+package com.strata.core;
 
 import android.app.Activity;
 import android.graphics.Color;
@@ -323,7 +323,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     }
 
     /**
-     * Boots the JVM and runs {@code top.next.strata.probe.Probe}. The probe writes
+     * Boots the JVM and runs {@code com.strata.core.probe.Probe}. The probe writes
      * its findings to files/probe.txt, which is the only way to see what the
      * embedded runtime actually reported on a device without a logcat session.
      */
@@ -340,7 +340,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                 if (rc != 0) {
                     message = "boot failed rc=" + rc;
                 } else {
-                    int run = NativeBridge.nativeRunMain("top.next.strata.probe.Probe");
+                    int run = NativeBridge.nativeRunMain("com.strata.core.probe.Probe");
                     java.io.File report = new java.io.File(getFilesDir(), "probe.txt");
                     String text = report.exists()
                             ? new String(java.nio.file.Files.readAllBytes(report.toPath()),

@@ -108,7 +108,7 @@ jobs:
           fi
           echo "libglfw-facing C ABI symbols exported: ok"
           # The launcher APK is a different Java package, so it cannot call the
-          # Java_top_next_strata_* JNI entries; it drives the core through these
+          # Java_com_strata_core_* JNI entries; it drives the core through these
           # C ABI functions instead (ADR-0019). Same static-archive visibility
           # problem as above: only #[no_mangle] Rust wrappers reach the dynsym.
           missing=""
@@ -166,7 +166,7 @@ jobs:
             -L out/jniLibs/arm64-v8a -lstrata -llog
           echo "--- exports beyond the GLFW API and the bridge (must be empty) ---"
           leaks=$("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -E " T " \
-            | grep -vE " (glfw[A-Za-z0-9_]*|stratum_glfw_[A-Za-z0-9_]*|Java_top_next_strata_GlfwBridge_[A-Za-z0-9_]*)$" || true)
+            | grep -vE " (glfw[A-Za-z0-9_]*|stratum_glfw_[A-Za-z0-9_]*|Java_com_strata_core_GlfwBridge_[A-Za-z0-9_]*)$" || true)
           if [ -n "$leaks" ]; then
             echo "$leaks"
             echo "::error::libglfw.so exports symbols beyond the GLFW API and bridge"
@@ -174,7 +174,7 @@ jobs:
           fi
           echo "glfw functions: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -cE " T glfw[A-Za-z0-9_]*$")"
           echo "bridge functions: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -cE " T stratum_glfw_[A-Za-z0-9_]*$")"
-          echo "jni entries: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -c " T Java_top_next_strata_GlfwBridge_")"
+          echo "jni entries: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -c " T Java_com_strata_core_GlfwBridge_")"
           echo "--- every function LWJGL 3.3.1 looks up must exist ---"
           # LWJGL does not link against libglfw: it resolves each name with
           # libffi when org.lwjgl.glfw.GLFW initialises, so a name that is not
@@ -228,14 +228,14 @@ jobs:
             exit 1
           fi
           leaks=$("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -E " T " \
-            | grep -vE " (gl[A-Z][A-Za-z0-9_]*|strata_gl_[A-Za-z0-9_]*|stratum_gl_[A-Za-z0-9_]*|Java_top_next_strata_GlBridge_[A-Za-z0-9_]*)$" || true)
+            | grep -vE " (gl[A-Z][A-Za-z0-9_]*|strata_gl_[A-Za-z0-9_]*|stratum_gl_[A-Za-z0-9_]*|Java_com_strata_core_GlBridge_[A-Za-z0-9_]*)$" || true)
           if [ -n "$leaks" ]; then
             echo "$leaks"
             echo "::error::libGL.so exports symbols beyond the command set and the bridge"
             exit 1
           fi
           echo "bridge functions: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -cE " T stratum_gl_[A-Za-z0-9_]*$")"
-          echo "jni entries: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -c " T Java_top_next_strata_GlBridge_")"
+          echo "jni entries: $("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -c " T Java_com_strata_core_GlBridge_")"
           # The core owns the swap point. A libGL that imported a presentation
           # symbol could swap behind the frame loop's back (ADR-0003).
           if "${TOOLCHAIN}/llvm-nm" -D --undefined-only "$OUT" | grep -qE "eglSwapBuffers|eglCreateWindowSurface|ANativeWindow_"; then
@@ -389,7 +389,7 @@ jobs:
           # must read the same directory name. Assert both sides so a rename on one
           # side cannot silently ship a build whose JVM boot throws FileNotFound.
           test -f app/src/main/assets/classes/pack.sha256 || { echo "::error::assets/classes/pack.sha256 missing"; exit 1; }
-          grep -q 'ensurePack(context, "classes", "classes"' app/src/main/java/top/next/strata/JreInstaller.java \
+          grep -q 'ensurePack(context, "classes", "classes"' app/src/main/java/com/strata/core/JreInstaller.java \
             || { echo "::error::JreInstaller does not read assets/classes"; exit 1; }
 
       - name: pack embedded jre

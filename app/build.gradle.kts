@@ -27,11 +27,11 @@ val versionNumber: Int = System.getenv("STRATA_VERSION_CODE")?.toIntOrNull() ?: 
 val strataKeystore = rootProject.file("app/strata-debug.keystore")
 
 android {
-    namespace = "top.next.strata"
+    namespace = "com.strata.core"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "top.next.strata"
+        applicationId = "com.strata.core"
         minSdk = 29
         targetSdk = 34
         versionCode = versionNumber

@@ -53,7 +53,7 @@ unsafe fn return_string(env: JniEnv, value: &str) -> JObject {
 
 /// Debug aid: mirror core logs into a file on disk (see strata_set_log_file).
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeSetLogFile(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeSetLogFile(
     env: JniEnv,
     _class: JObject,
     path: JObject,
@@ -65,7 +65,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeSetLogFile(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeAbiVersion(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeAbiVersion(
     env: JniEnv,
     _class: JObject,
 ) -> JObject {
@@ -81,7 +81,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeAbiVersion(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeInit(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeInit(
     env: JniEnv,
     _class: JObject,
     lib_dir: JObject,
@@ -115,7 +115,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeInit(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeShutdown(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeShutdown(
     _env: JniEnv,
     _class: JObject,
 ) {
@@ -126,7 +126,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeShutdown(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeCaps(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeCaps(
     env: JniEnv,
     _class: JObject,
 ) -> JObject {
@@ -167,7 +167,7 @@ fn cstr_array(buffer: &[c_char]) -> String {
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeAttachSurface(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeAttachSurface(
     env: JniEnv,
     _class: JObject,
     surface: JObject,
@@ -209,7 +209,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeAttachSurface(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeDetachSurface(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeDetachSurface(
     _env: JniEnv,
     _class: JObject,
 ) {
@@ -229,7 +229,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeDetachSurface(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativePresentOnce(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativePresentOnce(
     _env: JniEnv,
     _class: JObject,
 ) -> i32 {
@@ -243,7 +243,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativePresentOnce(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeResize(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeResize(
     _env: JniEnv,
     _class: JObject,
     width: i32,
@@ -268,7 +268,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeResize(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeFrameStats(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeFrameStats(
     env: JniEnv,
     _class: JObject,
 ) -> JObject {
@@ -300,7 +300,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeFrameStats(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeLoadPlugin(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeLoadPlugin(
     env: JniEnv,
     _class: JObject,
     path: JObject,
@@ -323,7 +323,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeLoadPlugin(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeAttachPlugin(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeAttachPlugin(
     _env: JniEnv,
     _class: JObject,
 ) -> i32 {
@@ -345,7 +345,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeAttachPlugin(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeDescribePlugin(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeDescribePlugin(
     env: JniEnv,
     _class: JObject,
 ) -> JObject {
@@ -366,7 +366,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeDescribePlugin(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeDetachPlugin(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeDetachPlugin(
     _env: JniEnv,
     _class: JObject,
 ) {
@@ -389,7 +389,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeDetachPlugin(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeBootJvm(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeBootJvm(
     env: JniEnv,
     _class: JObject,
     jre_dir: JObject,
@@ -420,7 +420,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeBootJvm(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeRunMain(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeRunMain(
     env: JniEnv,
     _class: JObject,
     main_class: JObject,
@@ -447,7 +447,7 @@ static LAST_LAUNCH_EXIT_CODE: AtomicI32 = AtomicI32::new(-1);
 /// it runs main, so -Djava.library.path and the -Dorg.lwjgl.* flags arrive
 /// without vm_args (which are fixed once the VM exists).
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeRunMainArgs(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeRunMainArgs(
     env: JniEnv,
     _class: JObject,
     main_class: JObject,
@@ -471,7 +471,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeRunMainArgs(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeLastMainExitCode(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeLastMainExitCode(
     _env: JniEnv,
     _class: JObject,
 ) -> i32 {
@@ -479,7 +479,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeLastMainExitCode(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeJvmInfo(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeJvmInfo(
     env: JniEnv,
     _class: JObject,
 ) -> JObject {
@@ -509,7 +509,7 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeJvmInfo(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_top_next_strata_NativeBridge_nativeShutdownJvm(
+pub extern "system" fn Java_com_strata_core_NativeBridge_nativeShutdownJvm(
     _env: JniEnv,
     _class: JObject,
 ) -> i32 {

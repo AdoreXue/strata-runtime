@@ -1,4 +1,4 @@
-package top.next.strata;
+package com.strata.core;
 
 /**
  * Entry point of the GLFW 3.3 compatibility layer (libglfw.so, ADR-0016).

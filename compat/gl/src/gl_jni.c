@@ -13,7 +13,7 @@ extern "C" {
 int32_t stratum_gl_selftest(char* out_text, int32_t out_size);
 void stratum_gl_summary(char* out_text, int32_t out_size);
 
-JNIEXPORT jstring JNICALL Java_top_next_strata_GlBridge_nativeSelftest(JNIEnv* env, jclass cls) {
+JNIEXPORT jstring JNICALL Java_com_strata_core_GlBridge_nativeSelftest(JNIEnv* env, jclass cls) {
     (void)cls;
     char text[1024];
     text[0] = '\0';
@@ -27,7 +27,7 @@ JNIEXPORT jstring JNICALL Java_top_next_strata_GlBridge_nativeSelftest(JNIEnv* e
     return (*env)->NewStringUTF(env, line);
 }
 
-JNIEXPORT jstring JNICALL Java_top_next_strata_GlBridge_nativeSummary(JNIEnv* env, jclass cls) {
+JNIEXPORT jstring JNICALL Java_com_strata_core_GlBridge_nativeSummary(JNIEnv* env, jclass cls) {
     (void)cls;
     char text[1024];
     text[0] = '\0';

@@ -1,4 +1,4 @@
-package top.next.strata;
+package com.strata.core;
 
 import android.content.Context;
 import android.util.Log;

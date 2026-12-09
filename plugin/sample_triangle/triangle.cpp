@@ -242,7 +242,7 @@ stratum_status query(uint32_t host_major, uint32_t host_minor,
 
     static const stratum_plugin_desc desc = {
         sizeof(stratum_plugin_desc),
-        "top.next.strata.sample.triangle",
+        "com.strata.core.sample.triangle",
         "Sample Triangle",
         {1, 0, 0},
         {STRATA_PLUGIN_ABI_MAJOR, STRATA_PLUGIN_ABI_MINOR, STRATA_PLUGIN_ABI_PATCH},
