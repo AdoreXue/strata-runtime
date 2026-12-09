@@ -297,6 +297,13 @@ stratum_status jvm_boot(const stratum_jvm_config* cfg) {
 
     add_option("-Djava.home=" + state.jre_dir);
     if (!state.class_path.empty()) {
+        size_t entries = 1;
+        for (char c : state.class_path) {
+            if (c == ':') {
+                ++entries;
+            }
+        }
+        SLOGI("class path from the host: %zu chars, %zu entries", state.class_path.size(), entries);
         add_option("-Djava.class.path=" + state.class_path);
     }
     if (!runtime.cache_dir.empty()) {
@@ -415,6 +422,83 @@ stratum_status apply_property(JNIEnv* env, const char* key, const char* value) {
     return STRATUM_OK;
 }
 
+/* Turns a pending exception into a one-line message and clears it, so a
+ * failure reaches the launcher trace instead of only the JVM's stderr. */
+std::string take_exception(JNIEnv* env) {
+    jthrowable thrown = env->ExceptionOccurred();
+    if (thrown == nullptr) {
+        return std::string("(no exception)");
+    }
+    env->ExceptionClear();
+    std::string text("(unprintable throwable)");
+    jclass throwable_class = env->FindClass("java/lang/Throwable");
+    if (throwable_class != nullptr) {
+        jmethodID to_string = env->GetMethodID(throwable_class, "toString", "()Ljava/lang/String;");
+        if (to_string != nullptr) {
+            jstring rendered = static_cast<jstring>(env->CallObjectMethod(thrown, to_string));
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            } else if (rendered != nullptr) {
+                const char* chars = env->GetStringUTFChars(rendered, nullptr);
+                if (chars != nullptr) {
+                    text = chars;
+                    env->ReleaseStringUTFChars(rendered, chars);
+                }
+            }
+        }
+    }
+    return text;
+}
+
+/* The class path the VM really sees. The option log is truncated, so a missing
+ * tail entry looks exactly like a complete one; both ends are printed here. */
+void log_effective_class_path(JNIEnv* env) {
+    std::string class_path = read_property(env, "java.class.path");
+    size_t entries = class_path.empty() ? 0 : 1;
+    for (char c : class_path) {
+        if (c == ':') {
+            ++entries;
+        }
+    }
+    std::string head = class_path.substr(0, class_path.size() < 90 ? class_path.size() : 90);
+    std::string tail = class_path.size() <= 150 ? class_path : class_path.substr(class_path.size() - 150);
+    SLOGI("effective class path: %zu chars, %zu entries", class_path.size(), entries);
+    SLOGI("class path head: %s", head.c_str());
+    SLOGI("class path tail: %s", tail.c_str());
+}
+
+/* Resolves the main class through the system loader first. FindClass from a
+ * native (ART-driven) thread uses whatever loader the calling frame implies, so
+ * a jar that only lives on -Djava.class.path can be invisible to it. */
+jclass load_main_class(JNIEnv* env, const std::string& dotted, const std::string& slashed) {
+    jclass loader_class = env->FindClass("java/lang/ClassLoader");
+    if (loader_class != nullptr) {
+        jmethodID get_system = env->GetStaticMethodID(
+            loader_class, "getSystemClassLoader", "()Ljava/lang/ClassLoader;");
+        jmethodID load_class = env->GetMethodID(
+            loader_class, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+        jobject loader = get_system != nullptr
+                             ? env->CallStaticObjectMethod(loader_class, get_system)
+                             : nullptr;
+        if (loader != nullptr && load_class != nullptr) {
+            jstring jname = env->NewStringUTF(dotted.c_str());
+            jobject loaded = env->CallObjectMethod(loader, load_class, jname);
+            if (env->ExceptionCheck()) {
+                SLOGW("system class loader could not load %s: %s", dotted.c_str(),
+                      take_exception(env).c_str());
+            } else if (loaded != nullptr) {
+                SLOGI("main class %s came from the system class loader", dotted.c_str());
+                return static_cast<jclass>(loaded);
+            }
+        }
+    }
+    jclass found = env->FindClass(slashed.c_str());
+    if (found == nullptr) {
+        SLOGE("class not found: %s (%s)", slashed.c_str(), take_exception(env).c_str());
+    }
+    return found;
+}
+
 /* One code path for both callers: the plain C ABI (char**) and the JNI edge
  * (jobjectArray) first normalise into std::string vectors and land here. */
 
@@ -448,11 +532,9 @@ stratum_status run_main(JNIEnv* env, const char* main_class, const std::vector<s
     }
 
     stratum_status result = STRATUM_OK;
-    jclass cls = env->FindClass(class_name.c_str());
+    log_effective_class_path(env);
+    jclass cls = load_main_class(env, std::string(main_class), class_name);
     if (cls == nullptr) {
-        env->ExceptionDescribe();
-        env->ExceptionClear();
-        SLOGE("class not found: %s", class_name.c_str());
         return STRATUM_E_PLATFORM;
     }
     jmethodID main_method = env->GetStaticMethodID(cls, "main", "([Ljava/lang/String;)V");
