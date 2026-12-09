@@ -40,6 +40,7 @@ jobs:
       - name: assemble the pack
         run: |
           set -euo pipefail
+          mkdir -p out
           python3 tools/make_lwjgl_pack.py --out out/pack | tee out/pack.log
 
       - name: verify the archive against its own manifest
