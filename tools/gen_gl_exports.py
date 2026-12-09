@@ -10,6 +10,7 @@ call to the GLES 3.2 entry point the device provides. There are three classes:
 
 Inputs (download once, see tools/fetch_gl_spec.sh):
   gl.xml        Khronos registry, defines which commands belong to GL 3.3 core
+                (vendored in tools/gl-spec; see the README there)
   glcorearb.h   desktop prototypes, defines the ABI we must export
   gl32.h        GLES 3.2 prototypes, used to compare signatures
 
@@ -24,7 +25,10 @@ import sys
 import xml.etree.ElementTree as ET
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SPEC = os.environ.get("GL_SPEC_DIR", "/root/workspace")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# The registry inputs are vendored under tools/gl-spec so a build never depends on
+# whatever happens to be in the developer's home directory.
+SPEC = os.environ.get("GL_SPEC_DIR", os.path.join(ROOT, "tools", "gl-spec"))
 GL_XML = os.path.join(SPEC, "gl.xml")
 GL_HDR = os.path.join(SPEC, "glcorearb.h")
 GLES_HDR = os.path.join(SPEC, "gl32.h")
