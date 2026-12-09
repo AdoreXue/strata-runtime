@@ -4,7 +4,8 @@ Android 上的 Minecraft Java 版**运行时内核**：嵌入 JRE、持有 Surfa
 
 不是启动器 UI。宿主只提供 Surface、生命周期与输入，其余全在内核。
 
-> 状态：**M2**。核心库、插件 ABI、帧循环与内嵌 JRE 引导已可运行，设计文档不入库（见下）。
+> 状态：**M3**。核心库、插件 ABI、帧循环、内嵌 JRE 引导与路径 A（符号兼容 libGL → GLES 3.2）已可运行；
+> 真正的 Minecraft 启动由独立仓库的启动器闭环，内核对外只给 C ABI 与资源包。设计文档不入库（见下）。
 
 ## 目标
 
@@ -24,6 +25,25 @@ app/               Android 瘦宿主（Surface、生命周期、探针按钮）
 test/host/         宿主侧无 Android 依赖的单元测试
 tools/             资产打包与 CI 校验脚本
 ```
+
+## 面向启动器的发布物
+
+内核不发「SDK」，发两份可下载的压缩包，各自只回答一个问题。启动器（另一个仓库、另一个包名）用 GitHub Release 资产即可，无需 token，也无需跨仓库读 Actions artifact。
+
+| release tag | 资产 | 内容 |
+|---|---|---|
+| `native-0.3.0` | `strata-native-arm64-v8a.zip` | libstrata.so / libGL.so / libglfw.so / libc++_shared.so + include/strata/{strata.h,plugin.h} |
+| `lwjgl-3.3.1` | `strata-lwjgl-3.3.1-arm64-v8a.zip` | MC 1.20.1 需要的 7 个 org.lwjgl jar + 5 个 bionic 原生库（**不含 libglfw.so**） |
+
+装法（两份包的 README.txt 与本机 ADR-0020 有完整说明）：
+
+- 所有 `.so` 放 nativeLibraryDir（APK 里即 `jniLibs/arm64-v8a/`），`java.library.path` 与 `org.lwjgl.librarypath` 只写这一个目录。
+- 必须 `android:extractNativeLibs="true"`（Gradle `useLegacyPackaging = true`）：LWJGL 自己拼绝对路径 dlopen，不落地就没有文件可加载。
+- `org.lwjgl.opengl.libname=libGL.so`（Android 打包规则不允许 `.1` 后缀）。
+- GLFW 只能来自内核那份，替换成原版 GLFW 会绕开内核的 present sink 与帧循环。
+- 重复启动必须 `stratum_jvm_shutdown` 再 `stratum_jvm_boot`（一个进程一个 JVM）。
+
+两份包都带 MANIFEST.json（每个文件的 size 与 sha256），并由 `tools/verify_pack.py` 在 CI 里解包复核：清单列出的文件必须对得上，未登记的载荷文件报错，README/MANIFEST 视为文档豁免。
 
 ## 文档
 
