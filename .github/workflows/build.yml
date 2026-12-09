@@ -172,6 +172,8 @@ jobs:
             -I compat/gl/generated -I compat/gl/src -I include \
             -o "$OUT" compat/gl/generated/gl_table.c compat/gl/src/gl_core.c \
               compat/gl/src/gl_interpose.c compat/gl/src/gl_smoke.c compat/gl/src/gl_jni.c \
+            -L out/jniLibs/arm64-v8a -Wl,--no-as-needed -lstrata -Wl,--as-needed \
+            -Wl,-rpath-link,out/jniLibs/arm64-v8a \
             -ldl -llog
           echo "--- exported command set ---"
           want=$(wc -l < compat/gl/generated/gl_manifest.txt)
@@ -194,6 +196,15 @@ jobs:
           # symbol could swap behind the frame loop's back (ADR-0003).
           if "${TOOLCHAIN}/llvm-nm" -D --undefined-only "$OUT" | grep -qE "eglSwapBuffers|eglCreateWindowSurface|ANativeWindow_"; then
             echo "::error::libGL.so imports a presentation symbol; presentation belongs to the core"
+            exit 1
+          fi
+          # bionic resolves a library's undefined symbols eagerly at dlopen time,
+          # so libGL.so must carry a DT_NEEDED on the core. Without it the device
+          # dies with: cannot locate symbol "stratum_runtime_abi_string"
+          # referenced by .../libGL.so. Depending on the core also means a game
+          # that opens libGL.so alone still gets the frame loop (ADR-0003).
+          if ! "${TOOLCHAIN}/llvm-readobj" --needed-libs "$OUT" | grep -q "libstrata.so"; then
+            echo "::error::libGL.so does not depend on libstrata.so; its C ABI would not resolve"
             exit 1
           fi
           echo "--- imports ---"
