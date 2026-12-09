@@ -87,11 +87,16 @@ pub struct JvmInfo {
 }
 
 extern "C" {
-    // C++ core
+    // C++ core. The public names in include/strata/strata.h are #[no_mangle]
+    // wrappers in host_abi.rs (the C++ definitions carry an _impl suffix),
+    // because rustc links this archive with --exclude-libs,ALL and hides it.
+    #[link_name = "stratum_runtime_init_impl"]
     pub fn stratum_runtime_init(cfg: *const RuntimeConfig) -> i32;
+    #[link_name = "stratum_runtime_shutdown_impl"]
     pub fn stratum_runtime_shutdown();
     #[link_name = "stratum_runtime_abi_string_impl"]
     pub fn stratum_runtime_abi_string() -> *const c_char;
+    #[link_name = "stratum_runtime_caps_impl"]
     pub fn stratum_runtime_caps(out_caps: *mut Caps) -> i32;
     pub fn stratum_status_name(status: i32) -> *const c_char;
     pub fn strata_set_log_file(path: *const c_char) -> i32;
@@ -130,8 +135,11 @@ extern "C" {
     pub fn stratum_plugin_describe(plugin: u64, out: *mut c_char, out_size: u32) -> i32;
 
     // Embedded JVM (ADR-0012)
+    #[link_name = "stratum_jvm_boot_impl"]
     pub fn stratum_jvm_boot(cfg: *const JvmConfig) -> i32;
+    #[link_name = "stratum_jvm_run_main_impl"]
     pub fn stratum_jvm_run_main(main_class: *const c_char) -> i32;
+    #[link_name = "stratum_jvm_run_main_args_impl"]
     pub fn stratum_jvm_run_main_args(desc: *const LaunchDesc, out_exit_code: *mut i32) -> i32;
     // JNI edge: array arguments are marshalled in the C++ core, because the Rust
     // shell has no port of the JNIEnv function table.
@@ -143,7 +151,9 @@ extern "C" {
         prop_values: JObject,
         out_exit_code: *mut i32,
     ) -> i32;
+    #[link_name = "stratum_jvm_get_info_impl"]
     pub fn stratum_jvm_get_info(out_info: *mut JvmInfo) -> i32;
+    #[link_name = "stratum_jvm_shutdown_impl"]
     pub fn stratum_jvm_shutdown() -> i32;
 
     // JNI bridge: JNI entry points live in the JNIEnv function table, which is not

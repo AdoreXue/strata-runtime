@@ -184,7 +184,7 @@ uint64_t jni_call_count() { return t_jni_calls; }
 
 extern "C" {
 
-stratum_status stratum_runtime_init(const stratum_runtime_config* cfg) {
+stratum_status stratum_runtime_init_impl(const stratum_runtime_config* cfg) {
     if (cfg == nullptr || cfg->size < sizeof(stratum_runtime_config)) {
         return STRATUM_E_INVALID_ARG;
     }
@@ -221,7 +221,7 @@ stratum_status stratum_runtime_init(const stratum_runtime_config* cfg) {
     return STRATUM_OK;
 }
 
-void stratum_runtime_shutdown(void) {
+void stratum_runtime_shutdown_impl(void) {
     RuntimeState& state = rt();
     if (!state.initialized) {
         return;
@@ -236,7 +236,7 @@ void stratum_runtime_shutdown(void) {
     state.sink_kind = STRATUM_SINK_ANY;
 }
 
-stratum_status stratum_runtime_caps(stratum_caps* out_caps) {
+stratum_status stratum_runtime_caps_impl(stratum_caps* out_caps) {
     if (out_caps == nullptr) {
         return STRATUM_E_INVALID_ARG;
     }

@@ -29,6 +29,7 @@
 #include "frame_loop.h"
 #include "host_api.h"
 #include "internal.h"
+#include "host_impl.h"
 #include "plugin.h"
 #include "present_sink.h"
 #include "present_target.h"
@@ -337,7 +338,7 @@ int main(int argc, char** argv) {
     config.cache_dir = ".";
     config.api_level = 29;
     config.log_sink = nullptr;
-    const stratum_status init_status = stratum_runtime_init(&config);
+    const stratum_status init_status = stratum_runtime_init_impl(&config);
     if (init_status != STRATUM_OK) {
         std::printf("FATAL: stratum_runtime_init -> %s\n", stratum_status_name(init_status));
         return 2;
@@ -363,7 +364,7 @@ int main(int argc, char** argv) {
     test_handle_churn();
     test_log_file();
 
-    stratum_runtime_shutdown();
+    stratum_runtime_shutdown_impl();
     check("runtime shutdown", !rt().initialized);
 
     check("A3 handle table empty after shutdown", handles().live_count() == 0,

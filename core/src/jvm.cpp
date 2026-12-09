@@ -631,14 +631,14 @@ bool read_string_array(JNIEnv* env, jobjectArray array, std::vector<std::string>
 
 extern "C" {
 
-stratum_status stratum_jvm_boot(const stratum_jvm_config* cfg) { return stratum::jvm_boot(cfg); }
+stratum_status stratum_jvm_boot_impl(const stratum_jvm_config* cfg) { return stratum::jvm_boot(cfg); }
 
-stratum_status stratum_jvm_run_main_args(const stratum_launch_desc* desc,
+stratum_status stratum_jvm_run_main_args_impl(const stratum_launch_desc* desc,
                                             int32_t* out_exit_code) {
     return stratum::jvm_run_main_args(desc, out_exit_code);
 }
 
-stratum_status stratum_jvm_run_main(const char* main_class) {
+stratum_status stratum_jvm_run_main_impl(const char* main_class) {
     return stratum::jvm_run_main(main_class);
 }
 
@@ -681,10 +681,10 @@ stratum_status stratum_jvm_run_main_arrays(JNIEnv* env, jobject main_class, jobj
     return stratum::run_main(caller, class_name.c_str(), args, keys, values, out_exit_code);
 }
 
-stratum_status stratum_jvm_get_info(stratum_jvm_info* out_info) {
+stratum_status stratum_jvm_get_info_impl(stratum_jvm_info* out_info) {
     return stratum::jvm_fill_info(out_info);
 }
 
-stratum_status stratum_jvm_shutdown(void) { return stratum::jvm_shutdown(); }
+stratum_status stratum_jvm_shutdown_impl(void) { return stratum::jvm_shutdown(); }
 
 }  // extern "C"

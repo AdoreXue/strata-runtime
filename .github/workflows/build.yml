@@ -100,6 +100,23 @@ jobs:
             exit 1
           fi
           echo "libglfw-facing C ABI symbols exported: ok"
+          # The launcher APK is a different Java package, so it cannot call the
+          # Java_top_next_strata_* JNI entries; it drives the core through these
+          # C ABI functions instead (ADR-0019). Same static-archive visibility
+          # problem as above: only #[no_mangle] Rust wrappers reach the dynsym.
+          missing=""
+          for sym in stratum_runtime_init stratum_runtime_shutdown stratum_runtime_caps stratum_jvm_boot stratum_jvm_run_main stratum_jvm_run_main_args stratum_jvm_get_info stratum_jvm_shutdown; do
+            if ! "$NM" -D --defined-only out/jniLibs/arm64-v8a/libstrata.so | grep -qE " T ${sym}$"; then
+              missing="$missing ${sym}"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::libstrata.so does not export the host C ABI a launcher needs:$missing"
+            exit 1
+          fi
+          echo "host-facing C ABI symbols exported: ok"
+
+
           ls -lh out/jniLibs/arm64-v8a/
 
       # The sample plugin is a plugin, not part of the core: it is built as its own

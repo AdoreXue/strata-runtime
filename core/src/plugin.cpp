@@ -13,6 +13,7 @@
 #include "elf_scan.h"
 #include "host_api.h"
 #include "internal.h"
+#include "host_impl.h"
 #include "present_target.h"
 
 namespace stratum {
@@ -274,7 +275,7 @@ stratum_status plugin_start(Plugin* plugin, PresentTarget* target) {
     plugin->host.host = target;
     stratum_caps caps{};
     caps.size = sizeof(caps);
-    stratum_status status = stratum_runtime_caps(&caps);
+    stratum_status status = stratum_runtime_caps_impl(&caps);
     if (status != STRATUM_OK) {
         SLOGW("plugin_start: caps snapshot unavailable (%s), passing live EGL state",
               stratum_status_name(status));

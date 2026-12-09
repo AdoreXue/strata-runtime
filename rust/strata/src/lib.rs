@@ -5,6 +5,8 @@
 //! frame: the frame loop lives entirely in native code.
 
 mod ffi;
+#[allow(dead_code)] // exported, never called from Rust
+mod host_abi;
 
 use core::ffi::{c_char, c_void, CStr};
 use std::ffi::CString;
