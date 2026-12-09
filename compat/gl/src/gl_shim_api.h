@@ -9,5 +9,7 @@
 void strata_gl_missing(const char* name);
 void strata_gl_slow(const char* name);
 void strata_gl_count_call(void);
+/* dlsym on the bound GLES provider; NULL when the driver has no such name. */
+void* strata_gl_provider_symbol(const char* name);
 
 #endif /* STRATA_GL_SHIM_API_H */

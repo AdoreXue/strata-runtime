@@ -60,7 +60,8 @@ CCBIN="${CC:-gcc}"
 "${CCBIN}" -std=c11 -O2 -g -Wall -Wextra -fPIC -shared -fvisibility=hidden \
     -I"${root}/compat/gl/generated" -I"${root}/compat/gl/src" -I"${root}/include" \
     "${root}/compat/gl/generated/gl_table.c" "${root}/compat/gl/src/gl_core.c" \
-    "${root}/compat/gl/src/gl_interpose.c" "${root}/compat/gl/src/gl_smoke.c" \
+    "${root}/compat/gl/src/gl_interpose.c" "${root}/compat/gl/src/gl_emul.c" \
+    "${root}/compat/gl/src/gl_smoke.c" \
     -ldl -o "${out}/libGL.so"
 # The test resolves gl* from libGL.so with dlsym, exactly like a desktop game does,
 # and libGL.so resolves the core API from this binary exported symbols.

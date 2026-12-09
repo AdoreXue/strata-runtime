@@ -8,6 +8,7 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include <strata/strata.h>
 
@@ -62,6 +63,23 @@ typedef void (*LineWidthFn)(float);
 typedef void (*TexImage2DFn)(unsigned int, int, int, int, int, int, unsigned int, unsigned int,
                              const void*);
 typedef void (*VertexAttrib1dFn)(unsigned int, double);
+typedef void (*VertexAttrib2svFn)(unsigned int, const short*);
+typedef void (*VertexAttrib4NubvFn)(unsigned int, const unsigned char*);
+typedef void (*VertexAttribI2iFn)(unsigned int, int, int);
+typedef void (*VertexAttribP2uiFn)(unsigned int, unsigned int, unsigned char, unsigned int);
+typedef void (*MultiDrawArraysFn)(unsigned int, const int*, const int*, int);
+typedef void (*GetBufferSubDataFn)(unsigned int, long, long, void*);
+typedef void (*PixelStorefFn)(unsigned int, float);
+typedef void (*GetQueryObjectivFn)(unsigned int, unsigned int, int*);
+typedef void (*GetVertexAttribdvFn)(unsigned int, unsigned int, double*);
+typedef void (*GetActiveUniformNameFn)(unsigned int, unsigned int, int, int*, char*);
+typedef void (*FramebufferTexture3DFn)(unsigned int, unsigned int, unsigned int, unsigned int, int,
+                                       int);
+typedef void (*PrimitiveRestartIndexFn)(unsigned int);
+typedef void (*ProvokingVertexFn)(unsigned int);
+typedef void (*QueryCounterFn)(unsigned int, unsigned int);
+typedef void (*GetQueryObjectI64vFn)(unsigned int, unsigned int, long long*);
+typedef void (*SummaryFn)(char*, int);
 typedef const char* (*ClassOfFn)(const char*);
 typedef void (*SlowStatsFn)(unsigned int*, unsigned int*);
 typedef void (*MissingStatsFn)(unsigned int*, unsigned int*);
@@ -99,8 +117,10 @@ int main(int argc, char** argv) {
     if (class_of != nullptr) {
         check(strcmp(class_of("glCullFace"), "direct") == 0, "glCullFace is direct");
         check(strcmp(class_of("glClearDepth"), "shim") == 0, "glClearDepth is a shim");
-        check(strcmp(class_of("glVertexAttrib1d"), "unsupported") == 0,
-              "glVertexAttrib1d is unsupported");
+        check(strcmp(class_of("glVertexAttrib1d"), "emulated") == 0,
+              "glVertexAttrib1d is emulated");
+        check(strcmp(class_of("glLogicOp"), "unsupported") == 0,
+              "glLogicOp has no GLES equivalent and is unsupported");
         check(strcmp(class_of("glNotACommand"), "unknown") == 0, "unknown name reported as such");
     } else {
         check(false, "strata_gl_class_of exported");
@@ -174,11 +194,12 @@ int main(int argc, char** argv) {
     unsigned int distinct_before = 0;
     missing_stats(&missing_before, &distinct_before);
     auto attrib1d = sym<VertexAttrib1dFn>(gl, "glVertexAttrib1d");
-    attrib1d(3, 1.5);
+    auto logic_op = sym<void (*)(unsigned int)>(gl, "glLogicOp");
+    logic_op(0x0BF2 /*GL_COPY*/);
     unsigned int missing_after = 0;
     unsigned int distinct_after = 0;
     missing_stats(&missing_after, &distinct_after);
-    check(missing_after == missing_before + 1, "desktop-only command counted as missing");
+    check(missing_after == missing_before + 1, "degraded command counted as missing");
     check(distinct_after >= distinct_before, "missing names are tracked separately");
 
     auto point_size = sym<PointSizeFn>(gl, "glPointSize");
@@ -222,12 +243,209 @@ int main(int argc, char** argv) {
     get_tex_image(0x0DE1, 0, 0x1908, 0x1401, texels);
     check(texels[0] == 0, "glGetTexImage zeroes the destination instead of leaving garbage");
 
+    printf("== emulated commands reach the driver ==\n");
+    auto* fake_attrib = sym<float*>(fake, "fake_attrib");
+    auto* fake_attrib_i = sym<int*>(fake, "fake_attrib_i");
+    auto* fake_attrib_index = sym<unsigned int*>(fake, "fake_attrib_index");
+    auto* fake_draw_calls = sym<int*>(fake, "fake_draw_calls");
+    auto* fake_draw_vertices = sym<int*>(fake, "fake_draw_vertices");
+    auto* fake_pixel_store = sym<int*>(fake, "fake_pixel_store");
+    auto* fake_framebuffer_layer = sym<int*>(fake, "fake_framebuffer_layer");
+    auto* fake_query_result = sym<unsigned int*>(fake, "fake_query_result");
+    auto* fake_uniform_name = sym<char*>(fake, "fake_uniform_name");
+    if (!fake_attrib || !fake_attrib_i || !fake_attrib_index || !fake_draw_calls ||
+        !fake_draw_vertices || !fake_pixel_store || !fake_framebuffer_layer || !fake_query_result ||
+        !fake_uniform_name) {
+        printf("fake provider is missing the emulation accessors\n");
+        return 1;
+    }
+
+    /* The 69 commands GLES has no entry point for are emulated, not dropped:
+     * each one must reach the driver through the GLES spelling with the same
+     * state, so a desktop engine that uses them keeps drawing correctly. */
+    fake_reset();
+    attrib1d(3, 1.5);
+    check(*fake_attrib_index == 3 && fake_attrib[0] == 1.5f && fake_attrib[1] == 0.0f &&
+              fake_attrib[2] == 0.0f && fake_attrib[3] == 1.0f,
+          "glVertexAttrib1d padded to (x, 0, 0, 1)");
+    check(fake_calls("glVertexAttrib4f") == 1, "glVertexAttrib1d reached glVertexAttrib4f");
+
+    fake_reset();
+    auto attrib2sv = sym<VertexAttrib2svFn>(gl, "glVertexAttrib2sv");
+    const short s2[2] = {-2, 7};
+    attrib2sv(5, s2);
+    check(*fake_attrib_index == 5 && fake_attrib[0] == -2.0f && fake_attrib[1] == 7.0f &&
+              fake_attrib[3] == 1.0f,
+          "glVertexAttrib2sv widened short to float");
+
+    fake_reset();
+    auto attrib4Nubv = sym<VertexAttrib4NubvFn>(gl, "glVertexAttrib4Nubv");
+    const unsigned char ub[4] = {0, 255, 51, 102};
+    attrib4Nubv(1, ub);
+    check(fake_attrib[0] == 0.0f && fake_attrib[1] == 1.0f &&
+              fake_attrib[2] > 0.199f && fake_attrib[2] < 0.201f &&
+              fake_attrib[3] > 0.399f && fake_attrib[3] < 0.401f,
+          "glVertexAttrib4Nubv normalized to [0, 1]");
+
+    fake_reset();
+    auto attribI2i = sym<VertexAttribI2iFn>(gl, "glVertexAttribI2i");
+    attribI2i(6, -1, 9);
+    check(*fake_attrib_index == 6 && fake_attrib_i[0] == -1 && fake_attrib_i[1] == 9 &&
+              fake_attrib_i[2] == 0 && fake_attrib_i[3] == 1,
+          "glVertexAttribI2i padded to (x, y, 0, 1) through glVertexAttribI4i");
+    check(fake_calls("glVertexAttribI4i") == 1, "glVertexAttribI2i used the integer path");
+
+    fake_reset();
+    auto attribP2ui = sym<VertexAttribP2uiFn>(gl, "glVertexAttribP2ui");
+    /* 2_10_10_10_REV: x = 1, y = 2, z = 0, w = 1, normalized */
+    attribP2ui(7, 0x8368u, 1, 1u | (2u << 10));
+    check(fake_attrib[0] > 0.0009f && fake_attrib[0] < 0.0011f && fake_attrib[1] > 0.0019f &&
+              fake_attrib[1] < 0.0021f && fake_attrib[2] == 0.0f && fake_attrib[3] == 1.0f,
+          "glVertexAttribP2ui unpacked and normalized");
+
+    fake_reset();
+    auto multi_draw = sym<MultiDrawArraysFn>(gl, "glMultiDrawArrays");
+    const int first[3] = {0, 10, 20};
+    const int count[3] = {3, 0, 5};
+    multi_draw(4 /*GL_TRIANGLES*/, first, count, 3);
+    check(*fake_draw_calls == 2, "glMultiDrawArrays expanded to one draw per non-empty slice");
+    check(*fake_draw_vertices == 8, "glMultiDrawArrays kept the total vertex count");
+
+    fake_reset();
+    auto get_buffer_sub_data = sym<GetBufferSubDataFn>(gl, "glGetBufferSubData");
+    unsigned char copied[4] = {0xEE, 0xEE, 0xEE, 0xEE};
+    get_buffer_sub_data(0x8892 /*GL_ARRAY_BUFFER*/, 0, 4, copied);
+    check((*fake_map_bits & 0x0001u) != 0, "glGetBufferSubData mapped read-only");
+    check(fake_calls("glUnmapBuffer") == 1, "glGetBufferSubData unmapped afterwards");
+    check(copied[0] == 0x00, "glGetBufferSubData copied the buffer contents");
+
+    fake_reset();
+    auto pixel_storef = sym<PixelStorefFn>(gl, "glPixelStoref");
+    pixel_storef(0x0D05 /*GL_PACK_ALIGNMENT*/, 3.6f);
+    check(*fake_pixel_store == 4, "glPixelStoref rounded to the nearest integer");
+    pixel_storef(0x0D05, -2.0f);
+    check(*fake_pixel_store == 0, "glPixelStoref clamped a negative alignment");
+
+    fake_reset();
+    auto get_query_objectiv = sym<GetQueryObjectivFn>(gl, "glGetQueryObjectiv");
+    int signed_result = -1;
+    get_query_objectiv(1, 0x8866 /*GL_QUERY_RESULT*/, &signed_result);
+    check(signed_result == static_cast<int>(*fake_query_result),
+          "glGetQueryObjectiv answered from glGetQueryObjectuiv");
+
+    fake_reset();
+    auto get_vertex_attrib_dv = sym<GetVertexAttribdvFn>(gl, "glGetVertexAttribdv");
+    double attrib_dv[4] = {0.0, 0.0, 0.0, 0.0};
+    get_vertex_attrib_dv(0, 0x8626 /*GL_CURRENT_VERTEX_ATTRIB*/, attrib_dv);
+    check(attrib_dv[0] == 1.5 && attrib_dv[3] == 4.5, "glGetVertexAttribdv widened the float form");
+    get_vertex_attrib_dv(0, 0x8623 /*GL_VERTEX_ATTRIB_ARRAY_SIZE*/, attrib_dv);
+    check(attrib_dv[0] == 4.0, "glGetVertexAttribdv used the integer form for array state");
+
+    fake_reset();
+    auto get_active_uniform_name = sym<GetActiveUniformNameFn>(gl, "glGetActiveUniformName");
+    char uniform_name[32];
+    int name_length = 0;
+    get_active_uniform_name(1, 0, static_cast<int>(sizeof(uniform_name)), &name_length, uniform_name);
+    check(strcmp(uniform_name, "u_MockUniform[0]") == 0 && name_length == 16,
+          "glGetActiveUniformName answered through glGetActiveUniform", uniform_name);
+
+    fake_reset();
+    auto framebuffer_texture_3d = sym<FramebufferTexture3DFn>(gl, "glFramebufferTexture3D");
+    framebuffer_texture_3d(0x8D40 /*GL_FRAMEBUFFER*/, 0x8CE0 /*GL_COLOR_ATTACHMENT0*/,
+                           0x806F /*GL_TEXTURE_3D*/, 1, 0, 5);
+    check(*fake_framebuffer_layer == 5, "glFramebufferTexture3D became a texture layer");
+    unsigned int missing_before_3d = 0;
+    unsigned int distinct_before_3d = 0;
+    missing_stats(&missing_before_3d, &distinct_before_3d);
+    *fake_framebuffer_layer = -1;
+    framebuffer_texture_3d(0x8D40, 0x8CE0, 0x0DE0 /*GL_TEXTURE_1D*/, 1, 0, 5);
+    unsigned int missing_after_3d = 0;
+    unsigned int distinct_after_3d = 0;
+    missing_stats(&missing_after_3d, &distinct_after_3d);
+    check(missing_after_3d == missing_before_3d + 1 && *fake_framebuffer_layer == -1,
+          "glFramebufferTexture3D on a 1D texture degrades instead of lying");
+
+    /* The two fixed-function leftovers: the GLES convention is a no-op, any
+     * other request is reported rather than silently ignored. */
+    auto primitive_restart_index = sym<PrimitiveRestartIndexFn>(gl, "glPrimitiveRestartIndex");
+    auto provoking_vertex = sym<ProvokingVertexFn>(gl, "glProvokingVertex");
+    unsigned int missing_before_ff = 0;
+    unsigned int distinct_before_ff = 0;
+    missing_stats(&missing_before_ff, &distinct_before_ff);
+    primitive_restart_index(0xFFFFFFFFu);
+    provoking_vertex(0x8E4F /*GL_LAST_VERTEX_CONVENTION*/);
+    unsigned int missing_after_ff = 0;
+    unsigned int distinct_after_ff = 0;
+    missing_stats(&missing_after_ff, &distinct_after_ff);
+    check(missing_after_ff == missing_before_ff,
+          "the GLES conventions are accepted without a degrade report");
+    primitive_restart_index(0x1234u);
+    provoking_vertex(0x8E4C /*GL_FIRST_VERTEX_CONVENTION*/);
+    missing_stats(&missing_after_ff, &distinct_after_ff);
+    check(missing_after_ff == missing_before_ff + 2,
+          "a different restart index and first-vertex convention are reported");
+
+    /* EXT twins the fake provider does not export: the emulation must answer
+     * with a safe zero instead of calling through a NULL pointer. */
+    auto query_counter = sym<QueryCounterFn>(gl, "glQueryCounter");
+    auto get_query_object_i64v = sym<GetQueryObjectI64vFn>(gl, "glGetQueryObjecti64v");
+    query_counter(1, 0x8E28 /*GL_TIMESTAMP*/);
+    long long i64_result = -1;
+    get_query_object_i64v(1, 0x8866, &i64_result);
+    check(i64_result == 0, "glGetQueryObjecti64v answered a safe zero without the EXT twin");
+
+    printf("== classification covers every command ==\n");
+    auto summary = sym<SummaryFn>(gl, "stratum_gl_summary");
+    char summary_text[512];
+    summary_text[0] = '\0';
+    if (summary != nullptr) {
+        summary(summary_text, static_cast<int>(sizeof(summary_text)));
+    }
+    check(strstr(summary_text, "69 emulated") != nullptr, "summary reports 69 emulated", summary_text);
+    check(strstr(summary_text, "16 degraded") != nullptr, "summary reports 16 degraded", summary_text);
+    check(strstr(summary_text, "344 commands") != nullptr, "summary still covers all 344 commands",
+          summary_text);
+
     printf("== slow path accounting ==\n");
     unsigned int slow = 0;
     unsigned int total = 0;
     slow_stats(&slow, &total);
     check(slow > 0, "slow path counter advanced");
     check(slow <= total, "slow calls never exceed total calls");
+
+    /* Per-call cost of the four classes, so the emulation work can be judged
+     * against the frame budget instead of being taken on faith. Informational:
+     * the numbers are printed, never asserted. */
+    printf("== per-call cost (informational) ==\n");
+    {
+        const int iterations = 200000;
+        struct timespec t0;
+        struct timespec t1;
+        auto measure = [](auto&& fn) {
+            struct timespec a;
+            struct timespec b;
+            clock_gettime(CLOCK_MONOTONIC, &a);
+            for (int i = 0; i < 200000; ++i) {
+                fn(i);
+            }
+            clock_gettime(CLOCK_MONOTONIC, &b);
+            return (double)((b.tv_sec - a.tv_sec) * 1000000000LL + (b.tv_nsec - a.tv_nsec)) /
+                   200000.0;
+        };
+        auto clear = sym<void (*)(unsigned int)>(gl, "glClear");
+        auto clear_depth = sym<void (*)(double)>(gl, "glClearDepth");
+        auto attrib1d_cost = sym<void (*)(unsigned int, double)>(gl, "glVertexAttrib1d");
+        auto logic_op = sym<void (*)(unsigned int)>(gl, "glLogicOp");
+        const double direct_ns = measure([&](int i) { clear((unsigned int)(i & 1)); });
+        const double shim_ns = measure([&](int i) { clear_depth((double)(i & 1)); });
+        const double emul_ns = measure([&](int i) { attrib1d_cost(1, (double)(i & 1)); });
+        const double degraded_ns = measure([&](int i) { logic_op((unsigned int)(i & 1)); });
+        printf("  direct %.2f ns, shim %.2f ns, emulated %.2f ns, degraded %.2f ns\n", direct_ns,
+               shim_ns, emul_ns, degraded_ns);
+        (void)t0;
+        (void)t1;
+        (void)iterations;
+    }
 
     printf("== end-to-end selftest against the stub presenter ==\n");
     StubState* stub = stub_state();

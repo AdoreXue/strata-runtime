@@ -19,3 +19,7 @@ app/src/main/assets/classes/
 app/src/main/jniLibs/
 # design docs are kept locally, never committed
 docs/
+
+# python bytecode from the gl table generator
+__pycache__/
+*.pyc

@@ -24,6 +24,9 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Defined below; gl_emul.c reaches the provider through this accessor. */
+STRATA_GL_PUBLIC void stratum_gl_bind(void);
+
 /* Emitted by gl_table.c, declared in gl_table_index.h. */
 #include "gl_table_index.h"
 
@@ -128,7 +131,16 @@ STRATA_GL_PUBLIC const char* strata_gl_class_of(const char* name) {
     for (unsigned int i = 0; i < strata_gl_class_count; ++i) {
         if (strcmp(strata_gl_classes[i].name, name) == 0) {
             const char cls = strata_gl_classes[i].cls;
-            return cls == 'd' ? "direct" : (cls == 's' ? "shim" : "unsupported");
+            switch (cls) {
+            case 'd':
+                return "direct";
+            case 's':
+                return "shim";
+            case 'e':
+                return "emulated";
+            default:
+                return "unsupported";
+            }
         }
     }
     return "unknown";
@@ -154,6 +166,28 @@ STRATA_GL_PUBLIC void strata_gl_slow_path_stats(unsigned int* out_calls, unsigne
 
 STRATA_GL_PUBLIC const char* strata_gl_provider(void) { return g_provider_name; }
 
+/* Resolve a name the GL 3.3 surface does not contain (the EXT spellings the
+ * emulations in gl_emul.c fall back to). The provider is opened with
+ * RTLD_LOCAL, so this is the only way to reach it, and it never resolves back
+ * to our own stubs. Returns NULL when the driver does not export the name. */
+STRATA_GL_PUBLIC void* strata_gl_provider_symbol(const char* name) {
+    if (name == NULL) {
+        return NULL;
+    }
+    if (!g_bound) {
+        stratum_gl_bind();
+    }
+    if (g_provider == NULL) {
+        return NULL;
+    }
+    dlerror();
+    void* fn = dlsym(g_provider, name);
+    if (fn == NULL) {
+        dlerror();
+    }
+    return fn;
+}
+
 /* Bind every slot. Idempotent and safe to call from the constructor and from
  * stratum_gl_bind(); the frame thread only ever reads the slots afterwards. */
 static void bind_locked(void) {
@@ -167,6 +201,7 @@ static void bind_locked(void) {
 
     unsigned int resolved = 0;
     unsigned int direct = 0;
+    unsigned int emulated = 0;
     unsigned int unsupported = 0;
     for (unsigned int i = 0; i < strata_gl_entry_count; ++i) {
         const StrataGlEntry* e = &strata_gl_entries[i];
@@ -196,14 +231,17 @@ static void bind_locked(void) {
             const char cls = strata_gl_classes[idx].cls;
             if (cls == 'd') {
                 ++direct;
+            } else if (cls == 'e') {
+                ++emulated;
             } else if (cls == 'u') {
                 ++unsupported;
             }
         }
     }
     g_bound = 1;
-    gl_logi("path A bound: %u slots, %u direct, %u unsupported-only, provider=%s abi=%s",
-            resolved, direct, unsupported, g_provider_name, stratum_runtime_abi_string());
+    gl_logi("path A bound: %u slots, %u direct, %u emulated, %u degraded, provider=%s abi=%s",
+            resolved, direct, emulated, unsupported, g_provider_name,
+            stratum_runtime_abi_string());
 }
 
 STRATA_GL_PUBLIC void stratum_gl_bind(void) {

@@ -213,14 +213,16 @@ STRATA_GL_PUBLIC int32_t stratum_gl_selftest(char* out_text, int32_t out_size) {
 }
 
 /* Class overview for the host: how the 344 commands split and how much traffic
- * still takes the slow path. */
+ * still takes the slow path. "emulated" commands really work (gl_emul.c);
+ * "degraded" ones have no GLES equivalent and answer a safe zero. */
 STRATA_GL_PUBLIC void stratum_gl_summary(char* out_text, int32_t out_size) {
     if (out_text == NULL || out_size <= 0) {
         return;
     }
     unsigned int direct = 0;
     unsigned int shim = 0;
-    unsigned int unsupported = 0;
+    unsigned int emulated = 0;
+    unsigned int degraded = 0;
     for (unsigned int i = 0; i < strata_gl_class_count; ++i) {
         switch (strata_gl_classes[i].cls) {
         case 'd':
@@ -229,16 +231,23 @@ STRATA_GL_PUBLIC void stratum_gl_summary(char* out_text, int32_t out_size) {
         case 's':
             ++shim;
             break;
+        case 'e':
+            ++emulated;
+            break;
         default:
-            ++unsupported;
+            ++degraded;
             break;
         }
     }
     unsigned int slow = 0;
     unsigned int total = 0;
     strata_gl_slow_path_stats(&slow, &total);
+    unsigned int missing = 0;
+    unsigned int distinct = 0;
+    strata_gl_missing_stats(&missing, &distinct);
     snprintf(out_text, (size_t)out_size,
-             "path A: %u commands, %u direct, %u shim, %u unsupported; slow %u/%u calls; provider %s",
-             direct + shim + unsupported, direct, shim, unsupported, slow, total,
-             strata_gl_provider());
+             "path A: %u commands, %u direct, %u shim, %u emulated, %u degraded; "
+             "slow %u/%u calls; degraded %u calls (%u names); provider %s",
+             direct + shim + emulated + degraded, direct, shim, emulated, degraded, slow, total,
+             missing, distinct, strata_gl_provider());
 }

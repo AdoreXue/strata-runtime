@@ -735,7 +735,7 @@ typedef struct StrataGlTable {
 } StrataGlTable;
 
 extern StrataGlTable strata_gl_table;
-/* letters: 'd' direct, 's' shim, 'u' unsupported */
+/* letters: 'd' direct, 's' shim, 'e' emulated, 'u' degraded */
 STRATA_GL_PUBLIC const char* strata_gl_class_of(const char* name);
 STRATA_GL_PUBLIC void strata_gl_slow_path_stats(unsigned int* out_calls, unsigned int* out_total);
 STRATA_GL_PUBLIC void strata_gl_missing_stats(unsigned int* out_missing, unsigned int* out_distinct);

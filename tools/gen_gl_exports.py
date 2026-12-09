@@ -6,7 +6,9 @@ call to the GLES 3.2 entry point the device provides. There are three classes:
 
   direct        same name, identical prototype in GLES 3.2 -> one indirect jump
   mismatch      same name, different prototype             -> hand written shim
-  desktop-only  no GLES entry point                        -> unsupported stub
+  emulated      no GLES entry point, but GLES 3.2 can produce the same
+                observable behaviour                     -> hand written conversion
+  desktop-only  no GLES entry point and no equivalent      -> unsupported stub
 
 Inputs (download once, see tools/fetch_gl_spec.sh):
   gl.xml        Khronos registry, defines which commands belong to GL 3.3 core
@@ -48,6 +50,43 @@ SHIMS = {
 
 #: GLES only entry points the shims call through the same dispatch table.
 EXTRA_GLES = ["glClearDepthf", "glDepthRangef"]
+
+#: Desktop-only commands that GLES 3.2 can still satisfy: the hand written
+#: implementations live in compat/gl/src/gl_emul.c (one strata_emul_<name> per
+#: entry). Grouped by the reason they are not a direct forward, so the file
+#: stays reviewable.
+EMULATED = set("""
+    glVertexAttrib1d glVertexAttrib1dv glVertexAttrib1s glVertexAttrib1sv
+    glVertexAttrib2d glVertexAttrib2dv glVertexAttrib2s glVertexAttrib2sv
+    glVertexAttrib3d glVertexAttrib3dv glVertexAttrib3s glVertexAttrib3sv
+    glVertexAttrib4d glVertexAttrib4dv glVertexAttrib4s glVertexAttrib4sv
+    glVertexAttrib4bv glVertexAttrib4iv glVertexAttrib4ubv glVertexAttrib4uiv
+    glVertexAttrib4usv glVertexAttrib4Nbv glVertexAttrib4Niv glVertexAttrib4Nsv
+    glVertexAttrib4Nub glVertexAttrib4Nubv glVertexAttrib4Nuiv glVertexAttrib4Nusv
+    glVertexAttribI1i glVertexAttribI2i glVertexAttribI3i glVertexAttribI1ui
+    glVertexAttribI2ui glVertexAttribI3ui glVertexAttribI1iv glVertexAttribI2iv
+    glVertexAttribI3iv glVertexAttribI1uiv glVertexAttribI2uiv glVertexAttribI3uiv
+    glVertexAttribI4bv glVertexAttribI4sv glVertexAttribI4ubv glVertexAttribI4usv
+    glVertexAttribP1ui glVertexAttribP1uiv glVertexAttribP2ui glVertexAttribP2uiv
+    glVertexAttribP3ui glVertexAttribP3uiv glVertexAttribP4ui glVertexAttribP4uiv
+    glMultiDrawArrays glMultiDrawElements glMultiDrawElementsBaseVertex
+    glGetBufferSubData glGetVertexAttribdv glPixelStoref glGetQueryObjectiv
+    glGetActiveUniformName glFramebufferTexture3D glPrimitiveRestartIndex
+    glProvokingVertex glBindFragDataLocation glGetFragDataIndex
+    glBindFragDataLocationIndexed glQueryCounter glGetQueryObjecti64v
+    glGetQueryObjectui64v
+""".split())
+
+#: Desktop-only commands with no GLES 3.2 equivalent at all. They answer with a
+#: safe zero and one rate limited warning (ADR-0006), and the reason is recorded
+#: in docs/path-a-command-matrix.md.
+DEGRADED = set("""
+    glTexImage1D glCopyTexImage1D glCopyTexSubImage1D glTexSubImage1D
+    glCompressedTexImage1D glCompressedTexSubImage1D glGetCompressedTexImage
+    glPointParameterf glPointParameterfv glPointParameteri glPointParameteriv
+    glLogicOp glClampColor glFramebufferTexture1D glTexImage2DMultisample
+    glTexImage3DMultisample
+""".split())
 
 CANON = {
     "GLenum": "uint", "GLbitfield": "uint", "GLuint": "uint",
@@ -243,15 +282,28 @@ def main():
             rows.append((n, "direct", ret, params))
         elif n in gles:
             rows.append((n, "mismatch", ret, params))
-        else:
+        elif n in EMULATED:
+            rows.append((n, "emulated", ret, params))
+        elif n in DEGRADED:
             rows.append((n, "desktop-only", ret, params))
+        else:
+            sys.exit("desktop-only command %s is neither emulated nor classified as "
+                     "degraded: add it to EMULATED (with gl_emul.c code) or to "
+                     "DEGRADED (with the reason in docs/path-a-command-matrix.md)" % n)
+
+    # Every name in the two hand maintained sets must still be a real GL 3.3
+    # command, otherwise a registry update silently leaves dead code behind.
+    stale = sorted((EMULATED | DEGRADED) - set(names))
+    if stale:
+        sys.exit("classification lists names that are not GL 3.3 core commands: %s"
+                 % " ".join(stale))
 
     counts = {}
     for _, cls, _, _ in rows:
         counts[cls] = counts.get(cls, 0) + 1
     print("GL 3.3 core commands:", len(names), "missing prototypes:", missing_proto)
     print("classes:", counts)
-    for cls in ("mismatch", "desktop-only"):
+    for cls in ("mismatch", "emulated", "desktop-only"):
         got = [r[0] for r in rows if r[1] == cls]
         print(cls.upper() + ":", " ".join(got))
 
@@ -282,7 +334,7 @@ def main():
     h.append("} StrataGlTable;")
     h.append("")
     h.append("extern StrataGlTable strata_gl_table;")
-    h.append("/* letters: 'd' direct, 's' shim, 'u' unsupported */")
+    h.append("/* letters: 'd' direct, 's' shim, 'e' emulated, 'u' degraded */")
     h.append("STRATA_GL_PUBLIC const char* strata_gl_class_of(const char* name);")
     h.append("STRATA_GL_PUBLIC void strata_gl_slow_path_stats(unsigned int* out_calls, unsigned int* out_total);")
     h.append("STRATA_GL_PUBLIC void strata_gl_missing_stats(unsigned int* out_missing, unsigned int* out_distinct);")
@@ -303,9 +355,24 @@ def main():
     h.append("#endif /* STRATA_GL_API_H */")
     open(os.path.join(OUT_DIR, "gl_api.h"), "w").write("\n".join(h) + "\n")
 
+    # ---- emit gl_emul_api.h -------------------------------------------
+    e = ['/* Generated by tools/gen_gl_exports.py -- do not edit. */',
+         "/* Prototypes of the hand written emulations in compat/gl/src/gl_emul.c. */",
+         "#ifndef STRATA_GL_EMUL_API_H", "#define STRATA_GL_EMUL_API_H", "",
+         '#include "gl_api.h"', "", "#ifdef __cplusplus", 'extern "C" {', "#endif", ""]
+    for n, cls, ret, params in rows:
+        if cls == "emulated":
+            e.append("%s strata_emul_%s(%s);" % (ret, n, ", ".join(c_params(params))))
+    e.append("")
+    e.append("#ifdef __cplusplus")
+    e.append("}")
+    e.append("#endif")
+    e.append("#endif /* STRATA_GL_EMUL_API_H */")
+    open(os.path.join(OUT_DIR, "gl_emul_api.h"), "w").write("\n".join(e) + "\n")
+
     # ---- emit gl_table.c ----------------------------------------------
     c = ['/* Generated by tools/gen_gl_exports.py -- do not edit. */',
-         '#include "gl_api.h"', "", "#include <stddef.h>", "",
+         '#include "gl_api.h"', '#include "gl_emul_api.h"', "", "#include <stddef.h>", "",
          "StrataGlTable strata_gl_table;", "",
          "/* Forward declarations of the helpers in gl_core.c. */",
          "void strata_gl_missing(const char* name);",
@@ -344,13 +411,20 @@ def main():
         args = ", ".join("a%d" % i for i in range(len(params)))
         if cls == "desktop-only":
             unuse = "".join("    (void)a%d;\n" % i for i in range(len(params)))
-            c.append("/* desktop-only: no GLES 3.2 entry point, reports once */")
+            c.append("/* degraded: no GLES 3.2 equivalent at all, safe zero + report */")
             c.append("STRATA_GL_PUBLIC %s %s(%s) {" % (ret, n, pdecl))
             if unuse:
                 c.append(unuse.rstrip())
             c.append('    strata_gl_missing("%s");' % n)
             if ret != "void":
                 c.append("    return 0;")
+            c.append("}")
+        elif cls == "emulated":
+            c.append("/* emulated: GLES has no entry point, gl_emul.c rebuilds the behaviour */")
+            c.append("STRATA_GL_PUBLIC %s %s(%s) {" % (ret, n, pdecl))
+            c.append('    strata_gl_slow("%s");' % n)
+            c.append("    return strata_emul_%s(%s);" % (n, args) if ret != "void"
+                     else "    strata_emul_%s(%s);" % (n, args))
             c.append("}")
         else:
             c.append("STRATA_GL_PUBLIC %s %s(%s) {" % (ret, n, pdecl))
@@ -385,7 +459,7 @@ def main():
     c.append("const StrataGlClass strata_gl_classes[] = {")
     for n, cls, _, _ in rows:
         c.append('    { "%s", \'%s\' },' % (n, {"direct": "d", "mismatch": "s",
-                                                 "desktop-only": "u"}[cls]))
+                                                 "emulated": "e", "desktop-only": "u"}[cls]))
     c.append("};")
     c.append("const unsigned int strata_gl_class_count = "
              "sizeof(strata_gl_classes) / sizeof(strata_gl_classes[0]);")

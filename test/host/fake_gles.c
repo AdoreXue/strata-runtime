@@ -26,6 +26,19 @@ static int g_call_kinds;
 
 /* last arguments of interest */
 float fake_clear_depth = -1.0f;
+/* generic vertex attribute state the emulations write */
+float fake_attrib[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+int fake_attrib_i[4] = {0, 0, 0, 0};
+unsigned int fake_attrib_index = 0xFFFFFFFFu;
+int fake_attrib_calls = 0;
+/* draw aggregation, so the multi-draw loop is observable as a command count */
+int fake_draw_calls = 0;
+int fake_draw_vertices = 0;
+/* the remaining widened calls */
+int fake_pixel_store = -1;
+int fake_framebuffer_layer = -1;
+unsigned int fake_query_result = 7u;
+char fake_uniform_name[64] = "";
 float fake_line_width = -1.0f;
 GLint fake_tex_internal = -1;
 GLenum fake_tex_format = 0;
@@ -65,6 +78,16 @@ void fake_reset(void) {
     fake_tex_internal = -1;
     fake_tex_format = 0;
     fake_map_bits = 0;
+    fake_attrib[0] = fake_attrib[1] = fake_attrib[2] = fake_attrib[3] = 0.0f;
+    fake_attrib_i[0] = fake_attrib_i[1] = fake_attrib_i[2] = fake_attrib_i[3] = 0;
+    fake_attrib_index = 0xFFFFFFFFu;
+    fake_attrib_calls = 0;
+    fake_draw_calls = 0;
+    fake_draw_vertices = 0;
+    fake_pixel_store = -1;
+    fake_framebuffer_layer = -1;
+    fake_query_result = 7u;
+    fake_uniform_name[0] = '\0';
 }
 
 const char* fake_version_string(void) { return "OpenGL ES 3.2 FAKE (build 1)"; }
@@ -328,7 +351,165 @@ void glDrawArrays(GLenum mode, GLint first, GLsizei count) {
     rec("glDrawArrays");
     (void)mode;
     (void)first;
-    (void)count;
+    ++fake_draw_calls;
+    fake_draw_vertices += count;
+}
+
+/* ---- entry points the emulations in gl_emul.c forward to ----------------- */
+
+void glVertexAttrib4f(GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w) {
+    rec("glVertexAttrib4f");
+    fake_attrib_index = index;
+    fake_attrib[0] = x;
+    fake_attrib[1] = y;
+    fake_attrib[2] = z;
+    fake_attrib[3] = w;
+    ++fake_attrib_calls;
+}
+
+void glVertexAttrib4fv(GLuint index, const GLfloat* v) {
+    rec("glVertexAttrib4fv");
+    if (v == NULL) {
+        return;
+    }
+    glVertexAttrib4f(index, v[0], v[1], v[2], v[3]);
+}
+
+void glVertexAttribI4i(GLuint index, GLint x, GLint y, GLint z, GLint w) {
+    rec("glVertexAttribI4i");
+    fake_attrib_index = index;
+    fake_attrib_i[0] = x;
+    fake_attrib_i[1] = y;
+    fake_attrib_i[2] = z;
+    fake_attrib_i[3] = w;
+    ++fake_attrib_calls;
+}
+
+void glVertexAttribI4ui(GLuint index, GLuint x, GLuint y, GLuint z, GLuint w) {
+    rec("glVertexAttribI4ui");
+    fake_attrib_index = index;
+    fake_attrib_i[0] = (int)x;
+    fake_attrib_i[1] = (int)y;
+    fake_attrib_i[2] = (int)z;
+    fake_attrib_i[3] = (int)w;
+    ++fake_attrib_calls;
+}
+
+void glVertexAttribI4iv(GLuint index, const GLint* v) {
+    rec("glVertexAttribI4iv");
+    if (v == NULL) {
+        return;
+    }
+    glVertexAttribI4i(index, v[0], v[1], v[2], v[3]);
+}
+
+void glVertexAttribI4uiv(GLuint index, const GLuint* v) {
+    rec("glVertexAttribI4uiv");
+    if (v == NULL) {
+        return;
+    }
+    glVertexAttribI4ui(index, v[0], v[1], v[2], v[3]);
+}
+
+void glDrawElements(GLenum mode, GLsizei count, GLenum type, const void* indices) {
+    rec("glDrawElements");
+    (void)mode;
+    (void)type;
+    (void)indices;
+    ++fake_draw_calls;
+    fake_draw_vertices += count;
+}
+
+void glDrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, const void* indices,
+                             GLint basevertex) {
+    rec("glDrawElementsBaseVertex");
+    (void)mode;
+    (void)type;
+    (void)indices;
+    (void)basevertex;
+    ++fake_draw_calls;
+    fake_draw_vertices += count;
+}
+
+GLboolean glUnmapBuffer(GLenum target) {
+    rec("glUnmapBuffer");
+    (void)target;
+    return 1;
+}
+
+void glGetVertexAttribfv(GLuint index, GLenum pname, GLfloat* out) {
+    rec("glGetVertexAttribfv");
+    (void)index;
+    if (out == NULL) {
+        return;
+    }
+    /* GL_CURRENT_VERTEX_ATTRIB (0x8626) is the four-component one */
+    if (pname == 0x8626) {
+        out[0] = 1.5f;
+        out[1] = 2.5f;
+        out[2] = 3.5f;
+        out[3] = 4.5f;
+        return;
+    }
+    out[0] = 0.0f;
+}
+
+void glGetVertexAttribiv(GLuint index, GLenum pname, GLint* out) {
+    rec("glGetVertexAttribiv");
+    (void)index;
+    if (out != NULL) {
+        out[0] = pname == 0x8623 ? 4 : 0;
+    }
+}
+
+void glPixelStorei(GLenum pname, GLint param) {
+    rec("glPixelStorei");
+    (void)pname;
+    fake_pixel_store = param;
+}
+
+void glGetQueryObjectuiv(GLuint id, GLenum pname, GLuint* out) {
+    rec("glGetQueryObjectuiv");
+    (void)id;
+    (void)pname;
+    if (out != NULL) {
+        *out = fake_query_result;
+    }
+}
+
+void glGetActiveUniform(GLuint program, GLuint index, GLsizei bufSize, GLsizei* length,
+                        GLint* size, GLenum* type, GLchar* name) {
+    rec("glGetActiveUniform");
+    (void)program;
+    (void)index;
+    if (size != NULL) {
+        *size = 1;
+    }
+    if (type != NULL) {
+        *type = 0x8B50; /* GL_FLOAT_VEC4 */
+    }
+    if (name != NULL && bufSize > 0) {
+        const char* full = "u_MockUniform[0]";
+        GLsizei n = 0;
+        while (full[n] != '\0' && n + 1 < bufSize) {
+            name[n] = (GLchar)full[n];
+            ++n;
+        }
+        name[n] = '\0';
+        if (length != NULL) {
+            *length = n;
+        }
+    }
+}
+
+void glFramebufferTextureLayer(GLenum target, GLenum attachment, GLuint texture, GLint level,
+                              GLint layer) {
+    rec("glFramebufferTextureLayer");
+    (void)target;
+    (void)attachment;
+    (void)texture;
+    (void)level;
+    fake_framebuffer_layer = layer;
 }
 void glFinish(void) { rec("glFinish"); }
 void glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, void* pixels) {
