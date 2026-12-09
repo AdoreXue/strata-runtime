@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Bumps the prerelease counter and prints the version that CI will stamp.
+"""Prints the version name CI will stamp, bumping the counter only when it must.
 
-The counter lives in VERSION-PRERELEASE at the repo root and is the "x" in
-0.1.0-alpha.x / 0.1.0-rc.x (local doc: strata-docs/versioning.md). It is bumped
-once per published build, and the bump is committed together with the code for
-that build so the APK name and the repository agree.
+Local doc: strata-docs/versioning.md.
+
+- alpha (default): the counter IS the CI run number (versionName alpha.<run> and
+  versionCode 10000+<run> are derived from the same number), so there is nothing
+  to bump and nothing to commit. This tool just shows the shape.
+- rc: bumps VERSION-PRERELEASE (the "x" in 0.1.0-rc.x) and prints the name.
+- release: prints the plain x.y.z from VERSION; the counter is left alone.
 
 Usage:
-  python3 tools/bump_version.py            # bump by 1, print the lines
-  python3 tools/bump_version.py --show     # print without bumping
-  python3 tools/bump_version.py --channel rc
+  python3 tools/bump_version.py               # what an alpha build will call itself
+  python3 tools/bump_version.py --channel rc  # bump the rc counter and print it
+  python3 tools/bump_version.py --show        # print without bumping
 """
 import argparse
 import pathlib
@@ -42,22 +45,27 @@ def main() -> int:
 
     if not VERSION.exists():
         sys.exit(f"missing {VERSION}")
-    if not COUNTER.exists():
-        sys.exit(f"missing {COUNTER}")
     base = read_text(VERSION)
     if base.count(".") != 2 or not all(p.isdigit() for p in base.split(".")):
         sys.exit(f"VERSION must be x.y.z, got {base!r}")
-    counter = parse_int(read_text(COUNTER), "VERSION-PRERELEASE")
 
+    if args.channel == "alpha":
+        print(f"{base}-alpha.<run>")
+        print("counter=run (derived from versionCode; nothing to bump or commit)")
+        return 0
+
+    if args.channel == "release":
+        print(base)
+        print("counter unchanged")
+        return 0
+
+    if not COUNTER.exists():
+        sys.exit(f"missing {COUNTER}")
+    counter = parse_int(read_text(COUNTER), "VERSION-PRERELEASE")
     if not args.show:
         counter += 1
         COUNTER.write_text(f"{counter}\n", encoding="utf-8")
-
-    if args.channel == "release":
-        name = base
-    else:
-        name = f"{base}-{args.channel}.{counter}"
-    print(name)
+    print(f"{base}-rc.{counter}")
     print(f"counter={counter}")
     return 0
 

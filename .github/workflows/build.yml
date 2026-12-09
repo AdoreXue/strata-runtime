@@ -377,28 +377,36 @@ jobs:
             echo "pack.zip contains no shared objects"
           fi
 
-      # Version rule (local doc: strata-docs/versioning.md): /VERSION holds x.y.z and
-      # /VERSION-PRERELEASE the x of alpha.x / rc.x. A plain Actions build is
-      # x.y.z-alpha.N; a release is x.y.z-rc.N; the final x.y.z only when the
-      # channel input says so. versionCode still comes from the run number, because
-      # the counter only tracks what was published, not every rebuild, and the phone
-      # needs a strictly increasing code to install over the previous APK.
+      # Version rule (local doc: strata-docs/versioning.md): /VERSION holds x.y.z,
+      # /VERSION-PRERELEASE the x of rc.x. A plain Actions build is x.y.z-alpha.<run>,
+      # a release candidate is x.y.z-rc.N, and the final x.y.z only when the channel
+      # input says so. versionCode is 10000+run and the alpha counter is derived from
+      # it, so the name and the code always agree and every build installs over the
+      # previous APK without anyone bumping a file by hand.
       - name: compute version
         run: |
           base="$(tr -d '[:space:]' < VERSION)"
-          counter="$(tr -d '[:space:]' < VERSION-PRERELEASE)"
+          prerelease="$(tr -d '[:space:]' < VERSION-PRERELEASE)"
           channel="${{ inputs.channel }}"
           channel="${channel:-alpha}"
           echo "$base" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
             || { echo "::error::VERSION must be x.y.z, got '$base'"; exit 1; }
-          echo "$counter" | grep -Eq '^[0-9]+$' \
-            || { echo "::error::VERSION-PRERELEASE must be a number, got '$counter'"; exit 1; }
+          echo "$prerelease" | grep -Eq '^[0-9]+$' \
+            || { echo "::error::VERSION-PRERELEASE must be a number, got '$prerelease'"; exit 1; }
+          code=$((10000 + GITHUB_RUN_NUMBER))
           if [ "$channel" = "release" ]; then
             name="$base"
+          elif [ "$channel" = "alpha" ]; then
+            # The alpha counter IS the build number (alpha.<run> == code - 10000),
+            # so versionName and versionCode can never drift apart and nobody has
+            # to bump VERSION-PRERELEASE by hand. VERSION-PRERELEASE now only
+            # carries the rc counter.
+            counter=$((code - 10000))
+            name="$base-alpha.$counter"
           else
+            counter="$prerelease"
             name="$base-$channel.$counter"
           fi
-          code=$((10000 + GITHUB_RUN_NUMBER))
           echo "STRATA_VERSION_NAME=$name" >> "$GITHUB_ENV"
           echo "STRATA_VERSION_CODE=$code" >> "$GITHUB_ENV"
           echo "version $name ($code) channel=$channel counter=$counter"
