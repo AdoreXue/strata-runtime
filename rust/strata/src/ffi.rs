@@ -61,6 +61,22 @@ pub struct JvmConfig {
     pub active_processors: i32,
 }
 
+/// Mirrors stratum_launch_desc (ADR-0018): a launcher fills what it knows and
+/// the core only reads it.
+#[repr(C)]
+pub struct LaunchDesc {
+    pub size: u32,
+    pub desc_version: u32,
+    pub main_class: *const c_char,
+    pub argv: *const *const c_char,
+    pub argc: u32,
+    pub flags: u32,
+    pub prop_keys: *const *const c_char,
+    pub prop_values: *const *const c_char,
+    pub prop_count: u32,
+    pub reserved0: u32,
+}
+
 #[repr(C)]
 pub struct JvmInfo {
     pub size: u32,
@@ -116,6 +132,17 @@ extern "C" {
     // Embedded JVM (ADR-0012)
     pub fn stratum_jvm_boot(cfg: *const JvmConfig) -> i32;
     pub fn stratum_jvm_run_main(main_class: *const c_char) -> i32;
+    pub fn stratum_jvm_run_main_args(desc: *const LaunchDesc, out_exit_code: *mut i32) -> i32;
+    // JNI edge: array arguments are marshalled in the C++ core, because the Rust
+    // shell has no port of the JNIEnv function table.
+    pub fn stratum_jvm_run_main_arrays(
+        env: JniEnv,
+        main_class: JObject,
+        argv: JObject,
+        prop_keys: JObject,
+        prop_values: JObject,
+        out_exit_code: *mut i32,
+    ) -> i32;
     pub fn stratum_jvm_get_info(out_info: *mut JvmInfo) -> i32;
     pub fn stratum_jvm_shutdown() -> i32;
 

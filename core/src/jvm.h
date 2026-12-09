@@ -2,7 +2,10 @@
 
 #include <strata/strata.h>
 
+#include <jni.h>
+
 #include <string>
+#include <vector>
 
 namespace stratum {
 
@@ -38,6 +41,17 @@ stratum_status jvm_boot(const stratum_jvm_config* cfg);
 // returns. Any pending Java exception is described to the log and reported as
 // STRATUM_E_PLATFORM.
 stratum_status jvm_run_main(const char* main_class);
+
+// Full launch path (ADR-0018): applies desc->prop_keys/prop_values as system
+// properties, then runs main with desc->argv. *out_exit_code (may be NULL) gets
+// 0 when main returned normally and non-zero otherwise.
+stratum_status jvm_run_main_args(const stratum_launch_desc* desc, int32_t* out_exit_code);
+
+// run_main() without the descriptor: used by the JNI edge
+// (stratum_jvm_run_main_arrays) and by the descriptor path alike.
+stratum_status run_main(JNIEnv* env, const char* main_class, const std::vector<std::string>& argv,
+                        const std::vector<std::string>& prop_keys,
+                        const std::vector<std::string>& prop_values, int32_t* out_exit_code);
 
 stratum_status jvm_fill_info(stratum_jvm_info* out);
 

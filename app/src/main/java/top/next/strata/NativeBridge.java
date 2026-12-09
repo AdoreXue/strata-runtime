@@ -61,6 +61,19 @@ public final class NativeBridge {
     /** Runs {@code mainClass.main(new String[0])} on the calling thread. */
     public static native int nativeRunMain(String mainClass);
 
+    /**
+     * Launch entry with arguments and system properties (ADR-0018). Applies
+     * {@code propKeys[i]=propValues[i]} as system properties (equivalent to -D)
+     * before running {@code mainClass.main(argv)}, on the calling thread. Pass null
+     * for either array when unused. Returns a stratum status code; the process-style
+     * exit code of main is available through {@link #nativeLastMainExitCode()}.
+     */
+    public static native int nativeRunMainArgs(
+            String mainClass, String[] argv, String[] propKeys, String[] propValues);
+
+    /** 0 when the last main returned normally, non-zero when it threw or was not found, -1 before any launch. */
+    public static native int nativeLastMainExitCode();
+
     /** "java.version=.. java.home=.. libjvm=..", or "jvm: E_...". */
     public static native String nativeJvmInfo();
 

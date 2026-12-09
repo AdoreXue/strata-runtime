@@ -184,8 +184,35 @@ typedef struct stratum_jvm_info {
 } stratum_jvm_info;
 
 stratum_status STRATUM_API stratum_jvm_boot(const stratum_jvm_config* cfg);
-/* Runs <main_class>.main(String[]) and blocks until it returns. The class path
- * is the one passed to stratum_jvm_boot. */
+
+/* Launch descriptor for stratum_jvm_run_main_args (ADR-0018). A launcher fills
+ * every field it knows; the core only reads them and never guesses defaults
+ * (java.library.path, -Dorg.lwjgl.* and gameDir all arrive as properties). */
+#define STRATUM_LAUNCH_DESC_VERSION 1u
+typedef struct stratum_launch_desc {
+    uint32_t size;                  /* sizeof(stratum_launch_desc) */
+    uint32_t desc_version;          /* STRATUM_LAUNCH_DESC_VERSION */
+    const char* main_class;         /* e.g. "net.minecraft.client.main.Main" */
+    const char* const* argv;        /* main(String[]) entries; NULL when argc == 0 */
+    uint32_t argc;
+    uint32_t flags;                 /* reserved, must be 0 */
+    const char* const* prop_keys;   /* system properties applied before main */
+    const char* const* prop_values; /* one value per key */
+    uint32_t prop_count;
+    uint32_t reserved0;             /* must be 0 */
+} stratum_launch_desc;
+
+/* Runs desc->main_class.main(argv) with desc->prop_keys/prop_values applied as
+ * System properties first, then blocks until main returns. The class path is the
+ * one passed to stratum_jvm_boot. *out_exit_code (may be NULL) receives the
+ * process-style exit code: 0 when main returned normally, non-zero when it threw
+ * or could not be found. */
+stratum_status STRATUM_API stratum_jvm_run_main_args(const stratum_launch_desc* desc,
+                                                     int32_t* out_exit_code);
+
+/* Runs <main_class>.main(new String[0]) and blocks until it returns. The class
+ * path is the one passed to stratum_jvm_boot. Kept for hosts that launch a
+ * argument-free entry point; equivalent to argc == 0, prop_count == 0. */
 stratum_status STRATUM_API stratum_jvm_run_main(const char* main_class);
 /* Named *_get_info because stratum_jvm_info is the result struct. */
 stratum_status STRATUM_API stratum_jvm_get_info(stratum_jvm_info* out_info);

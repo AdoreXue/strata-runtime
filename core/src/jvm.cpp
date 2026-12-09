@@ -372,13 +372,72 @@ stratum_status jvm_boot(const stratum_jvm_config* cfg) {
     return STRATUM_OK;
 }
 
-stratum_status jvm_run_main(const char* main_class) {
-    JvmState& state = jvm();
-    if (!state.booted || state.vm == nullptr) {
-        return STRATUM_E_NOT_INITIALIZED;
+namespace {
+
+/* Applies one system property before main runs, so -D-style options
+ * (-Djava.library.path, -Dorg.lwjgl.*, -Duser.home) reach the JVM without
+ * going through vm_args (which are fixed once the VM is created). */
+stratum_status apply_property(JNIEnv* env, const char* key, const char* value) {
+    jclass system_class = env->FindClass("java/lang/System");
+    if (system_class == nullptr) {
+        env->ExceptionClear();
+        SLOGE("System class unavailable; property %s not set", key);
+        return STRATUM_E_PLATFORM;
     }
-    if (main_class == nullptr || *main_class == '\0') {
+    jmethodID set_property = env->GetStaticMethodID(
+        system_class, "setProperty", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+    if (set_property == nullptr) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(system_class);
+        return STRATUM_E_PLATFORM;
+    }
+    jstring jkey = env->NewStringUTF(key);
+    jstring jvalue = env->NewStringUTF(value == nullptr ? "" : value);
+    jobject previous = env->CallStaticObjectMethod(system_class, set_property, jkey, jvalue);
+    bool failed = env->ExceptionCheck() != JNI_FALSE;
+    if (failed) {
+        env->ExceptionClear();
+    }
+    if (previous != nullptr) {
+        env->DeleteLocalRef(previous);
+    }
+    if (jvalue != nullptr) {
+        env->DeleteLocalRef(jvalue);
+    }
+    if (jkey != nullptr) {
+        env->DeleteLocalRef(jkey);
+    }
+    env->DeleteLocalRef(system_class);
+    if (failed) {
+        SLOGE("System.setProperty(%s) failed", key);
+        return STRATUM_E_PLATFORM;
+    }
+    return STRATUM_OK;
+}
+
+/* One code path for both callers: the plain C ABI (char**) and the JNI edge
+ * (jobjectArray) first normalise into std::string vectors and land here. */
+
+}  // namespace
+
+stratum_status run_main(JNIEnv* env, const char* main_class, const std::vector<std::string>& argv,
+                        const std::vector<std::string>& prop_keys,
+                        const std::vector<std::string>& prop_values, int32_t* out_exit_code) {
+    if (out_exit_code != nullptr) {
+        *out_exit_code = 1;
+    }
+    if (main_class == nullptr || *main_class == ' ') {
         return STRATUM_E_INVALID_ARG;
+    }
+    if (prop_keys.size() != prop_values.size()) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    for (size_t k = 0; k < prop_keys.size(); ++k) {
+        stratum_status status = apply_property(env, prop_keys[k].c_str(), prop_values[k].c_str());
+        if (status != STRATUM_OK) {
+            return status;
+        }
+        SLOGI("property %s=%s", prop_keys[k].c_str(), prop_values[k].c_str());
     }
 
     std::string class_name(main_class);
@@ -388,49 +447,110 @@ stratum_status jvm_run_main(const char* main_class) {
         }
     }
 
-    bool attached = false;
-    JNIEnv* env = current_env(static_cast<JavaVM*>(state.vm), &attached);
-    if (env == nullptr) {
-        return STRATUM_E_PLATFORM;
-    }
-
     stratum_status result = STRATUM_OK;
     jclass cls = env->FindClass(class_name.c_str());
     if (cls == nullptr) {
         env->ExceptionDescribe();
         env->ExceptionClear();
         SLOGE("class not found: %s", class_name.c_str());
+        return STRATUM_E_PLATFORM;
+    }
+    jmethodID main_method = env->GetStaticMethodID(cls, "main", "([Ljava/lang/String;)V");
+    if (main_method == nullptr) {
+        env->ExceptionClear();
+        SLOGE("%s has no static main(String[])", class_name.c_str());
+        env->DeleteLocalRef(cls);
+        return STRATUM_E_PLATFORM;
+    }
+
+    jclass string_class = env->FindClass("java/lang/String");
+    jobjectArray jargv = env->NewObjectArray(static_cast<jsize>(argv.size()), string_class, nullptr);
+    for (size_t a = 0; a < argv.size(); ++a) {
+        jstring item = env->NewStringUTF(argv[a].c_str());
+        env->SetObjectArrayElement(jargv, static_cast<jsize>(a), item);
+        if (item != nullptr) {
+            env->DeleteLocalRef(item);
+        }
+    }
+    SLOGI("invoking %s.main(String[%zu])", class_name.c_str(), argv.size());
+    env->CallStaticVoidMethod(cls, main_method, jargv);
+    if (env->ExceptionCheck()) {
+        SLOGE("main threw");
+        env->ExceptionDescribe();
+        env->ExceptionClear();
         result = STRATUM_E_PLATFORM;
     } else {
-        jmethodID main_method =
-            env->GetStaticMethodID(cls, "main", "([Ljava/lang/String;)V");
-        if (main_method == nullptr) {
-            env->ExceptionClear();
-            SLOGE("%s has no static main(String[])", class_name.c_str());
-            result = STRATUM_E_PLATFORM;
-        } else {
-            jclass string_class = env->FindClass("java/lang/String");
-            jobjectArray argv = env->NewObjectArray(0, string_class, nullptr);
-            SLOGI("invoking %s.main(String[0])", class_name.c_str());
-            env->CallStaticVoidMethod(cls, main_method, argv);
-            if (env->ExceptionCheck()) {
-                SLOGE("main threw");
-                env->ExceptionDescribe();
-                env->ExceptionClear();
-                result = STRATUM_E_PLATFORM;
-            } else {
-                SLOGI("main returned normally");
-            }
-            env->DeleteLocalRef(argv);
-            env->DeleteLocalRef(string_class);
+        SLOGI("main returned normally");
+        if (out_exit_code != nullptr) {
+            *out_exit_code = 0;
         }
-        env->DeleteLocalRef(cls);
     }
+    env->DeleteLocalRef(jargv);
+    env->DeleteLocalRef(string_class);
+    env->DeleteLocalRef(cls);
+    return result;
+}
+
+stratum_status jvm_run_main_args(const stratum_launch_desc* desc, int32_t* out_exit_code) {
+    if (desc == nullptr || desc->desc_version != STRATUM_LAUNCH_DESC_VERSION ||
+        desc->size < sizeof(stratum_launch_desc) || desc->flags != 0 || desc->reserved0 != 0) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    if (desc->argc > 0 && desc->argv == nullptr) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    if (desc->prop_count > 0 && (desc->prop_keys == nullptr || desc->prop_values == nullptr)) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    JvmState& state = jvm();
+    if (!state.booted || state.vm == nullptr) {
+        return STRATUM_E_NOT_INITIALIZED;
+    }
+    if (desc->main_class == nullptr || *desc->main_class == ' ') {
+        return STRATUM_E_INVALID_ARG;
+    }
+
+    bool attached = false;
+    JNIEnv* env = current_env(static_cast<JavaVM*>(state.vm), &attached);
+    if (env == nullptr) {
+        return STRATUM_E_PLATFORM;
+    }
+
+    std::vector<std::string> argv;
+    argv.reserve(desc->argc);
+    for (uint32_t a = 0; a < desc->argc; ++a) {
+        argv.emplace_back(desc->argv[a] == nullptr ? "" : desc->argv[a]);
+    }
+    std::vector<std::string> keys;
+    std::vector<std::string> values;
+    keys.reserve(desc->prop_count);
+    values.reserve(desc->prop_count);
+    for (uint32_t k = 0; k < desc->prop_count; ++k) {
+        keys.emplace_back(desc->prop_keys[k]);
+        values.emplace_back(desc->prop_values[k]);
+    }
+
+    stratum_status status = run_main(env, desc->main_class, argv, keys, values, out_exit_code);
 
     if (attached) {
         static_cast<JavaVM*>(state.vm)->DetachCurrentThread();
     }
-    return result;
+    return status;
+}
+
+stratum_status jvm_run_main(const char* main_class) {
+    stratum_launch_desc desc{};
+    desc.size = sizeof(stratum_launch_desc);
+    desc.desc_version = STRATUM_LAUNCH_DESC_VERSION;
+    desc.main_class = main_class;
+    desc.argv = nullptr;
+    desc.argc = 0;
+    desc.flags = 0;
+    desc.prop_keys = nullptr;
+    desc.prop_values = nullptr;
+    desc.prop_count = 0;
+    desc.reserved0 = 0;
+    return jvm_run_main_args(&desc, nullptr);
 }
 
 stratum_status jvm_fill_info(stratum_jvm_info* out) {
@@ -469,14 +589,96 @@ stratum_status jvm_shutdown() {
     return STRATUM_OK;
 }
 
+namespace {
+
+/* JNI edge helpers: normalise jobjectArray/String arguments into plain strings
+ * before they reach the shared run_main path. */
+bool read_string(JNIEnv* env, jstring value, std::string* out) {
+    out->clear();
+    if (env == nullptr || value == nullptr) {
+        return true;
+    }
+    const char* chars = env->GetStringUTFChars(value, nullptr);
+    if (chars == nullptr) {
+        env->ExceptionClear();
+        return false;
+    }
+    out->assign(chars);
+    env->ReleaseStringUTFChars(value, chars);
+    return true;
+}
+
+bool read_string_array(JNIEnv* env, jobjectArray array, std::vector<std::string>* out) {
+    out->clear();
+    if (env == nullptr || array == nullptr) {
+        return true;
+    }
+    jsize count = env->GetArrayLength(array);
+    out->reserve(static_cast<size_t>(count));
+    for (jsize i = 0; i < count; ++i) {
+        std::string item;
+        if (!read_string(env, static_cast<jstring>(env->GetObjectArrayElement(array, i)), &item)) {
+            return false;
+        }
+        out->push_back(item);
+    }
+    return true;
+}
+
+}  // namespace
+
 }  // namespace stratum
 
 extern "C" {
 
 stratum_status stratum_jvm_boot(const stratum_jvm_config* cfg) { return stratum::jvm_boot(cfg); }
 
+stratum_status stratum_jvm_run_main_args(const stratum_launch_desc* desc,
+                                            int32_t* out_exit_code) {
+    return stratum::jvm_run_main_args(desc, out_exit_code);
+}
+
 stratum_status stratum_jvm_run_main(const char* main_class) {
     return stratum::jvm_run_main(main_class);
+}
+
+/* JNI edge: the Rust shell has no port of the JNIEnv function table, so array
+ * arguments are marshalled here and land on the same path as the C ABI. */
+stratum_status stratum_jvm_run_main_arrays(JNIEnv* env, jobject main_class, jobjectArray argv,
+                                          jobjectArray prop_keys, jobjectArray prop_values,
+                                          int32_t* out_exit_code) {
+    if (env == nullptr || main_class == nullptr) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    if (out_exit_code != nullptr) {
+        *out_exit_code = 1;
+    }
+    std::string class_name;
+    if (!stratum::read_string(env, static_cast<jstring>(main_class), &class_name)) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    std::vector<std::string> args;
+    std::vector<std::string> keys;
+    std::vector<std::string> values;
+    if (!stratum::read_string_array(env, argv, &args) ||
+        !stratum::read_string_array(env, prop_keys, &keys) ||
+        !stratum::read_string_array(env, prop_values, &values)) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    if (keys.size() != values.size()) {
+        return STRATUM_E_INVALID_ARG;
+    }
+    stratum::JvmState& state = stratum::jvm();
+    if (!state.booted || state.vm == nullptr) {
+        return STRATUM_E_NOT_INITIALIZED;
+    }
+    bool attached = false;
+    JNIEnv* caller = env; /* already attached: the Rust shell runs on the JNI thread */
+    if (caller == nullptr) {
+        return STRATUM_E_PLATFORM;
+    }
+    (void)attached;
+    return stratum::run_main(caller, class_name.c_str(), args, keys, values, out_exit_code);
 }
 
 stratum_status stratum_jvm_get_info(stratum_jvm_info* out_info) {

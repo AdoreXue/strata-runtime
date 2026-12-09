@@ -8,7 +8,7 @@ mod ffi;
 
 use core::ffi::{c_char, c_void, CStr};
 use std::ffi::CString;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::Once;
 
 use ffi::*;
@@ -434,6 +434,46 @@ pub extern "system" fn Java_top_next_strata_NativeBridge_nativeRunMain(
         }
         status
     }
+}
+
+/// Exit code of the last launch (ADR-0018): main returning normally is 0, a
+/// thrown exception or a missing class is non-zero. -1 before any launch.
+static LAST_LAUNCH_EXIT_CODE: AtomicI32 = AtomicI32::new(-1);
+
+/// Launch entry with arguments and system properties (ADR-0018). argv and the
+/// property arrays may be null or empty; the core applies the properties before
+/// it runs main, so -Djava.library.path and the -Dorg.lwjgl.* flags arrive
+/// without vm_args (which are fixed once the VM exists).
+#[no_mangle]
+pub extern "system" fn Java_top_next_strata_NativeBridge_nativeRunMainArgs(
+    env: JniEnv,
+    _class: JObject,
+    main_class: JObject,
+    argv: JObject,
+    prop_keys: JObject,
+    prop_values: JObject,
+) -> i32 {
+    let mut exit_code: i32 = -1;
+    let status = unsafe {
+        stratum_jvm_run_main_arrays(env, main_class, argv, prop_keys, prop_values, &mut exit_code)
+    };
+    LAST_LAUNCH_EXIT_CODE.store(exit_code, Ordering::Relaxed);
+    if status != OK {
+        log_error(&format!(
+            "stratum_jvm_run_main_arrays failed: {} (main exit code {})",
+            status_name(status),
+            exit_code
+        ));
+    }
+    status
+}
+
+#[no_mangle]
+pub extern "system" fn Java_top_next_strata_NativeBridge_nativeLastMainExitCode(
+    _env: JniEnv,
+    _class: JObject,
+) -> i32 {
+    LAST_LAUNCH_EXIT_CODE.load(Ordering::Relaxed)
 }
 
 #[no_mangle]
