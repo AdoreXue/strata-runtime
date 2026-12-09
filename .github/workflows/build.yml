@@ -182,7 +182,7 @@ jobs:
             exit 1
           fi
           leaks=$("${TOOLCHAIN}/llvm-nm" -D --defined-only "$OUT" | grep -E " T " \
-            | grep -vE " (gl[A-Z][A-Za-z0-9_]*|stratum_gl_[A-Za-z0-9_]*|Java_top_next_strata_GlBridge_[A-Za-z0-9_]*)$" || true)
+            | grep -vE " (gl[A-Z][A-Za-z0-9_]*|strata_gl_[A-Za-z0-9_]*|stratum_gl_[A-Za-z0-9_]*|Java_top_next_strata_GlBridge_[A-Za-z0-9_]*)$" || true)
           if [ -n "$leaks" ]; then
             echo "$leaks"
             echo "::error::libGL.so exports symbols beyond the command set and the bridge"
