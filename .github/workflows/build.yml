@@ -521,6 +521,9 @@ jobs:
           # the .sha256 file names the archive by basename, so check it from its own directory
           ( cd out/pack && sha256sum -c strata-native-arm64-v8a.zip.sha256 )
 
+      - name: verify the archive against its own manifest
+        run: python3 tools/verify_pack.py out/pack/strata-native-arm64-v8a.zip
+
       - name: publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

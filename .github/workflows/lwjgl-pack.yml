@@ -46,51 +46,8 @@ jobs:
       - name: verify the archive against its own manifest
         run: |
           set -euo pipefail
-          zip=out/pack/strata-lwjgl-3.3.1-arm64-v8a.zip
-          # the .sha256 file names the archive by basename, so check it from its own directory
-          ( cd out/pack && sha256sum -c "$(basename "${zip}").sha256" )
-          rm -rf out/unpacked && mkdir -p out/unpacked
-          python3 - "${zip}" out/unpacked <<'PY'
-          import hashlib, json, os, sys, zipfile
-
-          archive, target = sys.argv[1], sys.argv[2]
-          zipfile.ZipFile(archive).extractall(target)
-          manifest = json.load(open(os.path.join(target, "MANIFEST.json")))
-          listed = {entry["path"]: entry for entry in manifest["files"]}
-          on_disk = set()
-          for root, _, names in os.walk(target):
-              for name in names:
-                  rel = os.path.relpath(os.path.join(root, name), target)
-                  if rel != "MANIFEST.json":
-                      on_disk.add(rel)
-          problems = []
-          for path, entry in listed.items():
-              if path not in on_disk:
-                  problems.append("manifest lists a missing file: " + path)
-                  continue
-              data = open(os.path.join(target, path), "rb").read()
-              if len(data) != entry["size"]:
-                  problems.append("size mismatch: " + path)
-              if hashlib.sha256(data).hexdigest() != entry["sha256"]:
-                  problems.append("sha mismatch: " + path)
-          for path in sorted(on_disk - set(listed)):
-              problems.append("file the manifest does not describe: " + path)
-          if any(path.endswith("libglfw.so") for path in on_disk):
-              problems.append("libglfw.so must come from the Strata core, not this pack")
-          natives = [path for path in on_disk if path.startswith("natives/")]
-          jars = [path for path in on_disk if path.endswith(".jar")]
-          if len(natives) != 5:
-              problems.append("expected 5 natives, found %d" % len(natives))
-          if len(jars) != 7:
-              problems.append("expected 7 java jars, found %d" % len(jars))
-          for problem in problems:
-              print("::error::" + problem)
-          if problems:
-              sys.exit(1)
-          print("pack contents match MANIFEST.json: %d jars, %d natives" % (len(jars), len(natives)))
-          for path in sorted(on_disk):
-              print("  " + path)
-          PY
+          python3 tools/verify_pack.py out/pack/strata-lwjgl-3.3.1-arm64-v8a.zip \
+            --expect-natives 5 --expect-jars 7 --forbid libglfw.so
 
       - name: publish the release
         env:
