@@ -426,7 +426,7 @@ stratum_status run_main(JNIEnv* env, const char* main_class, const std::vector<s
     if (out_exit_code != nullptr) {
         *out_exit_code = 1;
     }
-    if (main_class == nullptr || *main_class == ' ') {
+    if (main_class == nullptr || *main_class == '\0') {
         return STRATUM_E_INVALID_ARG;
     }
     if (prop_keys.size() != prop_values.size()) {
@@ -506,7 +506,7 @@ stratum_status jvm_run_main_args(const stratum_launch_desc* desc, int32_t* out_e
     if (!state.booted || state.vm == nullptr) {
         return STRATUM_E_NOT_INITIALIZED;
     }
-    if (desc->main_class == nullptr || *desc->main_class == ' ') {
+    if (desc->main_class == nullptr || *desc->main_class == '\0') {
         return STRATUM_E_INVALID_ARG;
     }
 
