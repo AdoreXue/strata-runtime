@@ -1,0 +1,151 @@
+name: LWJGL pack
+
+# Builds the LWJGL 3.3.1 runtime pack a launcher installs next to the game:
+# the seven Java jars Minecraft 1.20.1 lists in its version json plus the
+# Android (bionic) natives, pinned by sha256.  It is published as a release
+# asset because it is an input to another repository (Strata-Launcher), not
+# part of the app this repository builds.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish the pack under
+        required: true
+        default: lwjgl-3.3.1
+      notes:
+        description: Extra line appended to the release notes
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lwjgl-pack-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    name: assemble and publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: assemble the pack
+        run: |
+          set -euo pipefail
+          python3 tools/make_lwjgl_pack.py --out out/pack | tee out/pack.log
+
+      - name: verify the archive against its own manifest
+        run: |
+          set -euo pipefail
+          zip=out/pack/strata-lwjgl-3.3.1-arm64-v8a.zip
+          sha256sum -c "${zip}.sha256"
+          rm -rf out/unpacked && mkdir -p out/unpacked
+          python3 - "${zip}" out/unpacked <<'PY'
+          import hashlib, json, os, sys, zipfile
+
+          archive, target = sys.argv[1], sys.argv[2]
+          zipfile.ZipFile(archive).extractall(target)
+          manifest = json.load(open(os.path.join(target, "MANIFEST.json")))
+          listed = {entry["path"]: entry for entry in manifest["files"]}
+          on_disk = set()
+          for root, _, names in os.walk(target):
+              for name in names:
+                  rel = os.path.relpath(os.path.join(root, name), target)
+                  if rel != "MANIFEST.json":
+                      on_disk.add(rel)
+          problems = []
+          for path, entry in listed.items():
+              if path not in on_disk:
+                  problems.append("manifest lists a missing file: " + path)
+                  continue
+              data = open(os.path.join(target, path), "rb").read()
+              if len(data) != entry["size"]:
+                  problems.append("size mismatch: " + path)
+              if hashlib.sha256(data).hexdigest() != entry["sha256"]:
+                  problems.append("sha mismatch: " + path)
+          for path in sorted(on_disk - set(listed)):
+              problems.append("file the manifest does not describe: " + path)
+          if any(path.endswith("libglfw.so") for path in on_disk):
+              problems.append("libglfw.so must come from the Strata core, not this pack")
+          natives = [path for path in on_disk if path.startswith("natives/")]
+          jars = [path for path in on_disk if path.endswith(".jar")]
+          if len(natives) != 5:
+              problems.append("expected 5 natives, found %d" % len(natives))
+          if len(jars) != 7:
+              problems.append("expected 7 java jars, found %d" % len(jars))
+          for problem in problems:
+              print("::error::" + problem)
+          if problems:
+              sys.exit(1)
+          print("pack contents match MANIFEST.json: %d jars, %d natives" % (len(jars), len(natives)))
+          for path in sorted(on_disk):
+              print("  " + path)
+          PY
+
+      - name: publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOTES_INPUT: ${{ inputs.notes }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          zip=out/pack/strata-lwjgl-3.3.1-arm64-v8a.zip
+          notes=$(mktemp)
+          {
+            echo "LWJGL 3.3.1 runtime pack for Minecraft 1.20.1 on arm64-v8a (Android, bionic)."
+            echo
+            echo "Contents: the seven org.lwjgl Java jars the 1.20.1 version json lists,"
+            echo "plus Android natives for lwjgl, opengl, stb, tinyfd and OpenAL."
+            echo "libglfw.so is deliberately absent: GLFW comes from the Strata core."
+            echo "Every file is pinned by sha256 in MANIFEST.json and in tools/make_lwjgl_pack.py."
+            echo
+            echo "Install: copy natives/linux/arm64/*.so into nativeLibraryDir, add the jars to"
+            echo "the game class path, set java.library.path and org.lwjgl.librarypath to"
+            echo "nativeLibraryDir, and set org.lwjgl.opengl.libname=libGL.so."
+            echo
+            if [ -n "${NOTES_INPUT}" ]; then echo "${NOTES_INPUT}"; echo; fi
+            echo "Built from ${GITHUB_SHA} by run ${GITHUB_RUN_ID}."
+          } > "${notes}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${zip}" "${zip}.sha256" --clobber
+            echo "uploaded to the existing release ${TAG}"
+          else
+            gh release create "${TAG}" "${zip}" "${zip}.sha256" \
+              --title "${TAG}" --notes-file "${notes}" --latest=false
+            echo "created release ${TAG}"
+          fi
+          cat "${zip}.sha256"
+
+      - name: download the asset back and hash it
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -o out/redownload.zip \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/strata-lwjgl-3.3.1-arm64-v8a.zip"
+          expected=$(cut -d' ' -f1 out/pack/strata-lwjgl-3.3.1-arm64-v8a.zip.sha256)
+          actual=$(sha256sum out/redownload.zip | cut -d' ' -f1)
+          echo "published sha256 ${actual}"
+          if [ "${actual}" != "${expected}" ]; then
+            echo "::error::published asset does not match the built pack"
+            exit 1
+          fi
+          echo "published asset matches the built pack: ok"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lwjgl-pack
+          path: |
+            out/pack/*.zip
+            out/pack/*.sha256
+            out/pack.log
+          if-no-files-found: warn
