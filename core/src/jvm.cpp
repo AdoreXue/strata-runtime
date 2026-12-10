@@ -54,6 +54,70 @@ void prepend_library_path(const std::string& dir) {
     SLOGD("LD_LIBRARY_PATH=%s", value.c_str());
 }
 
+/* HotSpot loads its own libraries (libjava, libnet, libnio, libzip...) with a
+ * bare dlopen() once the VM is up, and Android's linker resolves those against
+ * the app's linker namespace only -- LD_LIBRARY_PATH is ignored there. The JRE
+ * libraries therefore cannot find each other: libnio.so needs libnet.so, which
+ * needs libjvm.so, and the chain fails with "library \"libnet.so\" not found".
+ * That is what breaks java.util.zip inside the VM. Mapping each library here by
+ * absolute path with RTLD_GLOBAL registers its SONAME in the namespace, so the
+ * later bare-name lookups by HotSpot bind to the mapping that already exists.
+ * Several passes are needed because a library whose own dependencies are not
+ * resident yet fails on the first one. Failures are not fatal: a library that
+ * still will not load after the passes is simply one HotSpot does not need. */
+void preload_jre_libraries(const std::string& lib_dir, size_t* out_loaded, size_t* out_total) {
+    *out_loaded = 0;
+    *out_total = 0;
+    if (lib_dir.empty() || !is_directory(lib_dir)) {
+        return;
+    }
+    std::vector<std::string> pending;
+    DIR* dir = ::opendir(lib_dir.c_str());
+    if (dir == nullptr) {
+        SLOGW("cannot scan %s for the preload pass", lib_dir.c_str());
+        return;
+    }
+    while (dirent* entry = ::readdir(dir)) {
+        if (entry->d_name[0] == '.') {
+            continue;
+        }
+        const std::string name(entry->d_name);
+        if (name.size() < 4 || name.compare(name.size() - 3, 3, ".so") != 0) {
+            continue;
+        }
+        const std::string path = path_join(lib_dir, name);
+        if (is_regular(path)) {
+            pending.push_back(path);
+        }
+    }
+    ::closedir(dir);
+    *out_total = pending.size();
+
+    constexpr int kPasses = 4;
+    for (int pass = 0; pass < kPasses && !pending.empty(); ++pass) {
+        std::vector<std::string> still_failing;
+        for (const std::string& path : pending) {
+            if (::dlopen(path.c_str(), RTLD_LAZY | RTLD_GLOBAL) != nullptr) {
+                ++*out_loaded;
+            } else {
+                still_failing.push_back(path);
+            }
+        }
+        if (still_failing.size() == pending.size()) {
+            /* No progress in this pass: the rest need something that is not
+             * here at all. One more pass cannot help. */
+            pending.swap(still_failing);
+            break;
+        }
+        pending.swap(still_failing);
+    }
+    if (!pending.empty()) {
+        for (const std::string& path : pending) {
+            SLOGD("preload skipped %s", path.c_str());
+        }
+    }
+}
+
 std::string read_property(JNIEnv* env, const char* name) {
     std::string result;
     jclass system_class = env->FindClass("java/lang/System");
@@ -277,6 +341,24 @@ stratum_status jvm_boot(const stratum_jvm_config* cfg) {
         if (state.jvm_lib == nullptr) {
             SLOGE("dlopen(%s) failed: %s", libjvm_path.c_str(), ::dlerror());
             return STRATUM_E_IO;
+        }
+    }
+
+    /* libjvm.so must be resident before the rest, because several of them list
+     * it in DT_NEEDED. */
+    if (!libjre_dir.empty()) {
+        size_t loaded = 0;
+        size_t total = 0;
+        preload_jre_libraries(libjre_dir, &loaded, &total);
+        SLOGI("preloaded %zu of %zu JRE libraries from %s", loaded, total,
+              libjre_dir.c_str());
+        const std::string server_dir = path_join(libjre_dir, "server");
+        if (is_directory(server_dir)) {
+            size_t server_loaded = 0;
+            size_t server_total = 0;
+            preload_jre_libraries(server_dir, &server_loaded, &server_total);
+            SLOGI("preloaded %zu of %zu JVM libraries from %s", server_loaded,
+                  server_total, server_dir.c_str());
         }
     }
 
