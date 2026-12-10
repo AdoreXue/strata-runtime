@@ -7,6 +7,7 @@
 
 #include <dirent.h>
 #include <dlfcn.h>
+#include <signal.h>
 #include <sys/stat.h>
 
 #include <jni.h>
@@ -65,6 +66,31 @@ void prepend_library_path(const std::string& dir) {
  * Several passes are needed because a library whose own dependencies are not
  * resident yet fails on the first one. Failures are not fatal: a library that
  * still will not load after the passes is simply one HotSpot does not need. */
+/* Android hands every app process handlers it installed itself (libsigchain,
+ * debuggerd). HotSpot replaces only the signals it owns, so whatever is left over
+ * points at a handler that knows nothing about the VM's guard pages and takes the
+ * process down silently the first time the VM faults on purpose - which happens
+ * on the first implicit null check inside any class initialiser. Clearing the
+ * table leaves the VM free to install its own handlers.
+ *
+ * SIGSEGV is set to SIG_IGN rather than SIG_DFL because bionic refuses to let an
+ * app put SIGSEGV back to SIG_DFL; the VM replaces it moments later anyway.
+ * Matches the clearing loop in PojavLauncher's jre_launcher.c. */
+void reset_signal_handlers() {
+    struct sigaction clean;
+    std::memset(&clean, 0, sizeof(clean));
+    sigemptyset(&clean.sa_mask);
+    clean.sa_flags = 0;
+    int cleared = 0;
+    for (int sig = SIGHUP; sig < NSIG; ++sig) {
+        clean.sa_handler = (sig == SIGSEGV) ? SIG_IGN : SIG_DFL;
+        if (::sigaction(sig, &clean, nullptr) == 0) {
+            ++cleared;
+        }
+    }
+    SLOGI("signal table cleared for the VM: %d dispositions", cleared);
+}
+
 void preload_jre_libraries(const std::string& lib_dir, size_t* out_loaded, size_t* out_total) {
     *out_loaded = 0;
     *out_total = 0;
@@ -311,20 +337,14 @@ stratum_status jvm_boot(const stratum_jvm_config* cfg) {
         prepend_library_path(libjre_dir);
     }
 
-    /* libjsig has to be resident before HotSpot installs its handlers, otherwise
-     * the VM's SIGSEGV/SIGBUS handling fights ART's (ADR-0012). Missing is not
-     * fatal: the JRE may simply not ship it. */
-    /* Both helper libraries are optional: an absolute path works for the
-     * extracted layout, a bare name for the jniLibs one. */
-    const std::string jsig = libjre_dir.empty() ? std::string()
-                                                : path_join(libjre_dir, "libjsig.so");
-    const char* jsig_arg = (jsig.empty() || !is_regular(jsig)) ? "libjsig.so" : jsig.c_str();
-    state.jli = ::dlopen(jsig_arg, RTLD_NOW | RTLD_GLOBAL);
-    if (state.jli == nullptr) {
-        SLOGW("libjsig not loadable from %s: %s", libjre_dir.c_str(), ::dlerror());
-    } else {
-        SLOGD("libjsig preloaded");
-    }
+    /* No libjsig. Its whole job is to chain HotSpot's signal handlers onto the
+     * handlers that are already installed, and on Android the one already
+     * installed belongs to ART: a fault the VM declines to handle is then handed
+     * to debuggerd, which kills the process with no exception, no exit code and
+     * no line in any log of ours. The reference port of this trick (PojavLauncher,
+     * jre_launcher.c) loads libjli and libjvm and never loads libjsig for exactly
+     * that reason. What the VM needs is not a chain but a blank table, which
+     * reset_signal_handlers() installs right before the VM is created. */
 
     if (!libjre_dir.empty()) {
         const std::string jli_path = path_join(path_join(libjre_dir, "jli"), "libjli.so");
@@ -434,6 +454,7 @@ stratum_status jvm_boot(const stratum_jvm_config* cfg) {
 
     JavaVM* vm = nullptr;
     JNIEnv* env = nullptr;
+    reset_signal_handlers();
     SLOGI("JNI_CreateJavaVM: %zu options", options.size());
     jint rc = create_vm(&vm, reinterpret_cast<void**>(&env), &args);
     if (rc != JNI_OK || vm == nullptr) {
