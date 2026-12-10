@@ -532,6 +532,23 @@ std::string take_exception(JNIEnv* env) {
     return text;
 }
 
+/* Trace lines are read on a phone: a value longer than a screen width gets cut
+ * with an ellipsis, and control characters are flattened so one argument can
+ * never split the log line it belongs to. */
+std::string brief_value(const std::string& value, size_t limit = 96) {
+    std::string out;
+    const size_t cap = value.size() < limit ? value.size() : limit;
+    out.reserve(cap + 4);
+    for (size_t i = 0; i < cap; ++i) {
+        const char c = value[i];
+        out.push_back((c >= 0x20 && c != 0x7f) ? c : ' ');
+    }
+    if (value.size() > cap) {
+        out += "...";
+    }
+    return out;
+}
+
 /* The class path the VM really sees. The option log is truncated, so a missing
  * tail entry looks exactly like a complete one; both ends are printed here. */
 void log_effective_class_path(JNIEnv* env) {
@@ -619,23 +636,52 @@ stratum_status run_main(JNIEnv* env, const char* main_class, const std::vector<s
     if (cls == nullptr) {
         return STRATUM_E_PLATFORM;
     }
+    /* Every step from here to the call itself gets its own line: when the process
+     * dies between two of them the trace still says which JNI call was in flight
+     * (a silent SIGSEGV leaves no exception for the VM to report). */
+    SLOGI("main class resolved, reading the static main method");
+    /* GetStaticMethodID also initialises the class, so a failing <clinit> shows up
+     * here as a pending exception and must be reported, not cleared away. */
     jmethodID main_method = env->GetStaticMethodID(cls, "main", "([Ljava/lang/String;)V");
+    if (env->ExceptionCheck()) {
+        SLOGE("class initialisation failed while resolving main: %s", take_exception(env).c_str());
+        env->DeleteLocalRef(cls);
+        return STRATUM_E_PLATFORM;
+    }
     if (main_method == nullptr) {
-        env->ExceptionClear();
         SLOGE("%s has no static main(String[])", class_name.c_str());
         env->DeleteLocalRef(cls);
         return STRATUM_E_PLATFORM;
     }
+    SLOGI("main method id resolved");
 
     jclass string_class = env->FindClass("java/lang/String");
+    if (string_class == nullptr) {
+        SLOGE("java/lang/String unavailable: %s", take_exception(env).c_str());
+        env->DeleteLocalRef(cls);
+        return STRATUM_E_PLATFORM;
+    }
     jobjectArray jargv = env->NewObjectArray(static_cast<jsize>(argv.size()), string_class, nullptr);
+    if (jargv == nullptr) {
+        SLOGE("argument array of %zu entries could not be allocated: %s", argv.size(),
+              take_exception(env).c_str());
+        env->DeleteLocalRef(string_class);
+        env->DeleteLocalRef(cls);
+        return STRATUM_E_PLATFORM;
+    }
+    SLOGI("argument array of %zu entries allocated", argv.size());
     for (size_t a = 0; a < argv.size(); ++a) {
+        SLOGD("argument %zu: %s", a, brief_value(argv[a]).c_str());
         jstring item = env->NewStringUTF(argv[a].c_str());
-        env->SetObjectArrayElement(jargv, static_cast<jsize>(a), item);
-        if (item != nullptr) {
+        if (item == nullptr) {
+            SLOGE("argument %zu is not convertible to a Java string: %s", a,
+                  take_exception(env).c_str());
+        } else {
+            env->SetObjectArrayElement(jargv, static_cast<jsize>(a), item);
             env->DeleteLocalRef(item);
         }
     }
+    SLOGI("all %zu arguments converted, invoking %s", argv.size(), class_name.c_str());
     SLOGI("invoking %s.main(String[%zu])", class_name.c_str(), argv.size());
     env->CallStaticVoidMethod(cls, main_method, jargv);
     if (env->ExceptionCheck()) {
