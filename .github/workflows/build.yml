@@ -53,6 +53,33 @@ jobs:
         # a checkout that loses it should not read as a test failure.
         run: bash ./test/host/run.sh
 
+      # The panic firewall (rust/strata/src/boundary.rs) is pure Rust and pulls in
+      # no FFI symbol, so it is tested here without an NDK or a device. A33:
+      # a panicking body must come back as Outcome::Panic and the process must
+      # still be alive afterwards -- that is the whole point of panic = "unwind".
+      - uses: dtolnay/rust-toolchain@stable
+      - name: rust panic firewall (panic injection)
+        run: |
+          set -euo pipefail
+          rustc --edition 2021 --test rust/strata/src/boundary.rs -o /tmp/boundary_test
+          /tmp/boundary_test --test-threads=1
+
+      # catch_unwind only exists if the profile unwinds. With panic = "abort" the
+      # firewall above would still compile and still pass while containing
+      # nothing, so the profile is asserted separately (ADR-0002).
+      - name: release profile unwinds
+        run: |
+          set -euo pipefail
+          # Anchored: a commented-out line or a mention in prose must not satisfy this.
+          grep -qE '^panic[[:space:]]*=[[:space:]]*"unwind"' Cargo.toml
+          ! grep -qE '^panic[[:space:]]*=[[:space:]]*"abort"' Cargo.toml
+
+      # The compiler cannot prove that each exported entry reached the firewall,
+      # so the shape is checked: the first statement of every pub extern body
+      # must be one of the three adapters in lib.rs (A30).
+      - name: every ffi entry is inside the panic firewall
+        run: python3 tools/audit_ffi_boundary.py
+
   native:
     name: native (arm64-v8a)
     runs-on: ubuntu-latest

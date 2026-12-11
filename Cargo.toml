@@ -6,5 +6,9 @@ members = ["rust/strata"]
 opt-level = "z"
 lto = true
 codegen-units = 1
-panic = "abort"
+# unwind, not abort: every FFI entry runs its body through boundary::catch, so a
+# Rust panic must be caught and turned into E_PANIC at the boundary instead of
+# aborting the whole process (ADR-0002). With panic = "abort" the catch could
+# never fire and one bug in the shell would take the game down.
+panic = "unwind"
 strip = "symbols"
