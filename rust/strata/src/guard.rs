@@ -5,6 +5,13 @@
 //! call after an early return or a caught panic. Each resource that must be
 //! released exactly once is wrapped here; the guard releases on drop, and the
 //! success path explicitly gives ownership away with `into_raw`.
+//!
+//! What is deliberately *not* wrapped: JNI local references. A local ref is
+//! freed by the JVM when the native method returns, even on an early return or
+//! a panic, so the only local ref this shell creates (the string returned by
+//! `strata_jni_new_utf`) is Java's from the moment it is returned and cannot
+//! leak. A `LocalRef` guard here would be decoration. The modified-UTF-8 copy
+//! *is* heap-owned and is not frame-scoped, which is why `UtfChars` exists.
 
 use core::ffi::{c_char, CStr, c_void};
 use core::marker::PhantomData;
