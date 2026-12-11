@@ -45,6 +45,15 @@ pub enum Outcome<T> {
     Panic,
 }
 
+/// Maps a caught body onto the status an FFI entry returns: the core status
+/// when there is one, and `E_PANIC` when the body panicked.
+pub fn to_status(outcome: Outcome<Status>) -> Status {
+    match outcome {
+        Outcome::Ok(status) | Outcome::Err(status) => status,
+        Outcome::Panic => E_PANIC,
+    }
+}
+
 /// Runs `body` behind the panic firewall.
 ///
 /// A body that returns [`Err`] yields [`Outcome::Err`]; a panic yields
@@ -88,6 +97,20 @@ mod tests {
             matches!(outcome, Outcome::Panic),
             "a panicking body must be reported as Outcome::Panic"
         );
+    }
+
+    #[test]
+    fn a_panic_becomes_the_e_panic_status() {
+        // The number an FFI entry actually hands back to C, not just the enum.
+        let status = to_status(catch(|| -> Result<Status> { panic!("boom") }));
+        assert_eq!(status, E_PANIC);
+        assert_eq!(status, -999);
+    }
+
+    #[test]
+    fn to_status_keeps_core_codes_and_success() {
+        assert_eq!(to_status(catch(|| -> Result<Status> { Ok(0) })), OK);
+        assert_eq!(to_status(catch(|| -> Result<Status> { Err(-11) })), -11);
     }
 
     #[test]

@@ -20,7 +20,7 @@ use std::ffi::CString;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::Once;
 
-use boundary::{Result, Status, E_PANIC, OK};
+use boundary::{Result, Status, OK};
 use ffi::*;
 
 fn status_name(status: Status) -> String {
@@ -59,44 +59,39 @@ unsafe fn return_string(env: JniEnv, value: &str) -> JObject {
 // one line and return `E_PANIC`; on a core error they log the status name and
 // return the status itself, so callers keep their original error codes.
 
-fn ffi_status(ctx: &str, body: impl FnOnce() -> Result<Status>) -> Status {
-    match boundary::catch(std::panic::AssertUnwindSafe(body)) {
-        boundary::Outcome::Ok(status) => status,
+/// One line per failed or contained body, so a panic leaves a trace in the log
+/// exactly like a core error does.
+fn log_outcome<T>(ctx: &str, outcome: &boundary::Outcome<T>) {
+    match outcome {
+        boundary::Outcome::Ok(_) => {}
         boundary::Outcome::Err(status) => {
-            log_error(&format!("{} failed: {} ({})", ctx, status_name(status), status));
-            status
+            log_error(&format!("{} failed: {} ({})", ctx, status_name(*status), status));
         }
         boundary::Outcome::Panic => {
             log_error(&format!("{} panicked at the FFI boundary, contained", ctx));
-            E_PANIC
         }
     }
 }
 
+fn ffi_status(ctx: &str, body: impl FnOnce() -> Result<Status>) -> Status {
+    let outcome = boundary::catch(std::panic::AssertUnwindSafe(body));
+    log_outcome(ctx, &outcome);
+    // The same mapping the unit tests exercise: Panic becomes E_PANIC.
+    boundary::to_status(outcome)
+}
+
 fn ffi_value<T>(ctx: &str, default: T, body: impl FnOnce() -> Result<T>) -> T {
-    match boundary::catch(std::panic::AssertUnwindSafe(body)) {
+    let outcome = boundary::catch(std::panic::AssertUnwindSafe(body));
+    log_outcome(ctx, &outcome);
+    match outcome {
         boundary::Outcome::Ok(value) => value,
-        boundary::Outcome::Err(status) => {
-            log_error(&format!("{} failed: {} ({})", ctx, status_name(status), status));
-            default
-        }
-        boundary::Outcome::Panic => {
-            log_error(&format!("{} panicked at the FFI boundary, contained", ctx));
-            default
-        }
+        _ => default,
     }
 }
 
 fn ffi_void(ctx: &str, body: impl FnOnce() -> Result<()>) {
-    match boundary::catch(std::panic::AssertUnwindSafe(body)) {
-        boundary::Outcome::Ok(()) => {}
-        boundary::Outcome::Err(status) => {
-            log_error(&format!("{} failed: {} ({})", ctx, status_name(status), status));
-        }
-        boundary::Outcome::Panic => {
-            log_error(&format!("{} panicked at the FFI boundary, contained", ctx));
-        }
-    }
+    let outcome = boundary::catch(std::panic::AssertUnwindSafe(body));
+    log_outcome(ctx, &outcome);
 }
 
 // ---- JNI entries ---------------------------------------------------------
