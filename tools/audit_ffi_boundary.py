@@ -17,8 +17,13 @@ import os
 import re
 import sys
 
-SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rust", "strata", "src")
+SRC = os.environ.get("STRATA_FFI_SRC") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "rust", "strata", "src")
 ADAPTERS = ("ffi_status", "ffi_value", "ffi_void")
+
+# A scan that finds nothing must not read as a pass: a moved directory or a
+# renamed pattern would otherwise turn this check into decoration. lib.rs alone
+# exports 30 entries, so anything below this floor means the scan went blind.
+MIN_ENTRIES = 30
 
 ENTRY = re.compile(r'^\s*pub\s+(?:unsafe\s+)?extern\s+"')
 SIGNATURE_END = re.compile(r'\)\s*(->[^{]*)?\{?\s*$')
@@ -62,6 +67,10 @@ def main():
             i = j + 1
 
     print(f"ffi entries found: {total}")
+    if total < MIN_ENTRIES:
+        print(f"ERROR: only {total} entries found, expected at least {MIN_ENTRIES}.")
+        print("The scan is probably looking at the wrong tree; refusing to pass.")
+        return 1
     if unguarded:
         print(f"unguarded entries: {len(unguarded)}")
         for where, line, name, body in unguarded:
